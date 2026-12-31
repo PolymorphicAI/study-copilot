@@ -1270,7 +1270,7 @@
           const info = await res.json();
           isServerOnline = true;
           dot.className = "status-dot online";
-          text.innerText = info.mode === "Active (AI)" ? "Gemini Online" : "Sandbox Mode";
+          text.innerText = info.offline_mode ? "Sandbox Mode" : "AI Online";
         } else {
           throw new Error();
         }
@@ -1498,13 +1498,11 @@
           card.title = `Module Validation Test`;
           card.content = `What is one of the main advantages of mastering a technical concept like '${topic}' at a ${difficulty} difficulty?`;
           card.quiz_options = [
-            "It increases processing capability directly on the CPU hardware.",
-            "It boosts logic abstraction and problem-solving structures.",
-            "It automatically optimizes cloud network protocols.",
-            "It removes structural syntax differences across programming ecosystems."
+            { option: "A", text: "It increases processing capability directly on the CPU hardware.", correct: false },
+            { option: "B", text: "It boosts logic abstraction and problem-solving structures.", correct: true },
+            { option: "C", text: "It automatically optimizes cloud network protocols.", correct: false },
+            { option: "D", text: "It removes structural syntax differences across programming ecosystems.", correct: false }
           ];
-          // Local storage mockup validation answer checks
-          card.local_mock_answer = card.quiz_options[1]; 
           card.local_mock_explanation = "Abstractions allow complex environments to be broken down, making code maintenance and structural design simpler.";
         } else if (type === 'takeaway') {
           card.title = `Key takeaways: ${topic}`;
@@ -1567,8 +1565,8 @@
           `;
           card.quiz_options.forEach((opt, oIndex) => {
             innerContent += `
-              <button class="quiz-opt-btn" onclick="checkQuizAnswer('${card.id}', '${escapeQuote(opt)}', ${index}, ${oIndex}, this)">
-                <span>${escapeHTML(opt)}</span>
+              <button class="quiz-opt-btn" onclick="checkQuizAnswer('${card.id}', ${index}, ${oIndex}, this)">
+                <span>${escapeHTML(opt.text)}</span>
                 <span class="quiz-feedback-icon"></span>
               </button>
             `;
@@ -1644,15 +1642,7 @@
             });
 
             // Update bookmarks state button outline
-            const isBookmarked = bookmarkedCardIds.has(cardId);
-            const bookmarkBtn = document.getElementById('bookmark-btn');
-            if (isBookmarked) {
-              bookmarkBtn.classList.add('active-bookmark');
-              bookmarkBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>`;
-            } else {
-              bookmarkBtn.classList.remove('active-bookmark');
-              bookmarkBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2zm0 15l-5-2.18L7 18V5h10v13z"/></svg>`;
-            }
+            updateBookmarkButton(cardId);
 
             // Call viewed API
             logCardViewed(cardId);
@@ -1661,6 +1651,19 @@
       }, options);
 
       cards.forEach(c => observer.observe(c));
+    }
+
+    // Sync the bookmark button with the current card's saved state
+    function updateBookmarkButton(cardId) {
+      const isBookmarked = bookmarkedCardIds.has(cardId);
+      const bookmarkBtn = document.getElementById('bookmark-btn');
+      if (isBookmarked) {
+        bookmarkBtn.classList.add('active-bookmark');
+        bookmarkBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>`;
+      } else {
+        bookmarkBtn.classList.remove('active-bookmark');
+        bookmarkBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2zm0 15l-5-2.18L7 18V5h10v13z"/></svg>`;
+      }
     }
 
     // Register card read to backend
@@ -1718,7 +1721,7 @@
     }
 
     // Quiz evaluation handler
-    async function checkQuizAnswer(cardId, selectedAnswer, cardIndex, optIndex, buttonElement) {
+    async function checkQuizAnswer(cardId, cardIndex, optIndex, buttonElement) {
       const slide = document.querySelectorAll('.card-slide')[cardIndex];
       const buttons = slide.querySelectorAll('.quiz-opt-btn');
       
@@ -1730,12 +1733,18 @@
       let correctAnswer = "";
 
       const currentCard = studyCardsList[cardIndex];
+      const selectedAnswer = currentCard.quiz_options[optIndex].option;
+
+      const validateLocally = () => {
+        const correctOption = currentCard.quiz_options.find(opt => opt.correct);
+        correctAnswer = correctOption.option;
+        isCorrect = (selectedAnswer === correctAnswer);
+        explanation = currentCard.local_mock_explanation || `The correct answer is ${correctOption.option}: ${correctOption.text}`;
+      };
 
       // Handle backend vs offline sandbox validations
       if (!isServerOnline) {
-        correctAnswer = currentCard.local_mock_answer;
-        isCorrect = (selectedAnswer === correctAnswer);
-        explanation = currentCard.local_mock_explanation;
+        validateLocally();
       } else {
         try {
           const res = await fetch(`${API_BASE}/check-answer`, {
@@ -1755,16 +1764,13 @@
           explanation = result.explanation;
         } catch (e) {
           showToast("Connection lost. Validating locally...", true);
-          correctAnswer = currentCard.quiz_answer || selectedAnswer; // fallback validation
-          isCorrect = (selectedAnswer === correctAnswer);
-          explanation = currentCard.quiz_explanation || "No offline explanation cached.";
+          validateLocally();
         }
       }
 
       // Render visual corrections
-      buttons.forEach(btn => {
-        const textVal = btn.querySelector('span').innerText.trim();
-        if (textVal === correctAnswer) {
+      buttons.forEach((btn, btnIndex) => {
+        if (currentCard.quiz_options[btnIndex].option === correctAnswer) {
           btn.classList.add('correct');
           btn.querySelector('.quiz-feedback-icon').innerHTML = `✓`;
         } else if (btn === buttonElement && !isCorrect) {
@@ -1820,8 +1826,7 @@
           bookmarkedCardIds.add(cardId);
           showToast("Saved card to bookmarks!");
         }
-        // Force IntersectionObserver toggle recalculation
-        scrollToCardIndex(currentCardIndex);
+        updateBookmarkButton(cardId);
         return;
       }
 
@@ -1836,8 +1841,9 @@
             bookmarkedCardIds.delete(cardId);
             showToast("Removed bookmark.");
           }
-          // Force active dot refresh
-          scrollToCardIndex(currentCardIndex);
+          updateBookmarkButton(cardId);
+        } else {
+          showToast("Bookmark operation failed.", true);
         }
       } catch (err) {
         showToast("Bookmark operation failed.", true);
@@ -1921,6 +1927,7 @@
         quizRatioEl.innerText = `${stats.quizzes_correct}/${stats.quizzes_attempted}`;
 
         // Populate bookmarked items
+        bookmarkedCardIds = new Set(stats.bookmarks.map(card => card.id));
         bookmarksList.innerHTML = '';
         if (stats.bookmarks.length === 0) {
           bookmarksList.innerHTML = `<div class="empty-state">No saved cards yet. Click bookmark during study!</div>`;
@@ -2159,10 +2166,6 @@
           '"': '&quot;'
         }[tag] || tag)
       );
-    }
-
-    function escapeQuote(str) {
-      return str.replace(/'/g, "\\'");
     }
   </script>
 </body>

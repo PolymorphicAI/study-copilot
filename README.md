@@ -82,13 +82,13 @@ Detailed specifications for endpoints exposed at `http://localhost:8000/api/`:
 | **GET** | `/` | API Health & AI Status | None | `{status, app, ai_provider, mode}` |
 | **POST** | `/api/generate-cards` | Generates study deck | `{topic, difficulty, num_cards}` | `{success, session_id, cards, total_cards}` |
 | **POST** | `/api/upload-pdf` | Generates cards from PDF | Form data (`file`, `difficulty`, `num_cards`) | `{success, session_id, cards, source_file}` |
-| **POST** | `/api/upload-notes` | Generates cards from notes | `{text_content, title}` | `{success, session_id, cards}` |
-| **POST** | `/api/check-answer` | Validates a quiz option | `{card_id, selected_answer}` | `{correct, correct_answer, explanation}` |
-| **POST** | `/api/bookmark/{card_id}` | Bookmarks/Saves study card | URL parameter | `{success, bookmarked, total_bookmarks}` |
+| **POST** | `/api/upload-notes` | Generates cards from notes | `{text_content, title}`, plus `difficulty` and `num_cards` query parameters | `{success, session_id, cards}` |
+| **POST** | `/api/check-answer` | Validates a quiz option | `{card_id, selected_answer}` (option letter) | `{correct, correct_answer, explanation}` |
+| **POST** | `/api/bookmark/{card_id}` | Toggles a card's bookmark | URL parameter | `{success, bookmarked, total_bookmarks}` |
 | **POST** | `/api/view/{card_id}` | Logs a card read event | URL parameter | `{success, cards_viewed}` |
 | **GET** | `/api/progress` | Retrieves user metrics | None | `{cards_viewed, quizzes_attempted, quizzes_correct, accuracy, bookmarks, study_streak}` |
 | **GET** | `/api/sessions` | Lists created session logs | None | `{sessions: [...]}` |
-| **GET** | `/api/session/{session_id}` | Retrieves session cards | URL parameter | `{session_id, topic, cards, created_at}` |
+| **GET** | `/api/session/{session_id}` | Retrieves session cards | URL parameter | `{session_id, topic, difficulty, cards, created_at}` |
 
 ---
 

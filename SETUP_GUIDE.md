@@ -80,8 +80,18 @@ You should see output indicating that the backend server is running:
 
 ### 2. Open the Frontend Application
 1. Double-click or open `study-copilot-full.html` in your browser.
-2. Look at the top right of the page: you should see a green status dot with **"Gemini Online"** (or **"Sandbox Mode"** if running locally without a key).
+2. Look at the top right of the page: you should see a green status dot with **"AI Online"** (or **"Sandbox Mode"** if running locally without a key).
 3. Type in a topic, choose a difficulty, and click **Start Learning**!
+
+---
+
+## ✅ Running the Tests
+
+```bash
+pip install -r backend/requirements-dev.txt
+python -m pytest backend/tests
+```
+The tests need no API key and make no AI calls.
 
 ---
 
@@ -98,7 +108,7 @@ You should see output indicating that the backend server is running:
 
 ### 3. PDF Upload fails or crashes
 - Ensure the file you are uploading is a valid, readable PDF. Scan/OCR-less image-only PDFs may not extract text successfully using `PyPDF2`.
-- Large PDF documents are automatically truncated at 15,000 characters by the backend to avoid exceeding the prompt limits of Gemini's context model.
+- Large PDF documents are automatically truncated at 3,000 characters by the backend to avoid exceeding the prompt limits of Gemini's context model.
 
 ### 4. Keyboard controls are not working
 - Click anywhere on the webpage body outside of input textareas or input text forms. Focus needs to be on the document body for keydown event listeners to trigger.

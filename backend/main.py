@@ -3,7 +3,7 @@ Study Copilot - AI-Powered Learning Platform
 Main FastAPI Backend - Gemini Version with Model Detection
 """
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional
@@ -11,7 +11,11 @@ import google.generativeai as genai
 import os
 from datetime import datetime
 import json
-import sys
+import uuid
+
+import bootstrap
+
+bootstrap.init()
 
 # Check for API Key at startup
 api_key = os.environ.get("GOOGLE_API_KEY")
@@ -130,7 +134,7 @@ class UploadNotesRequest(BaseModel):
 
 study_sessions = {}
 user_progress = {
-    "cards_completed": 0,
+    "cards_viewed": set(),
     "quizzes_correct": 0,
     "quizzes_attempted": 0,
     "bookmarks": [],
@@ -138,6 +142,34 @@ user_progress = {
 }
 
 # ============= HELPER FUNCTIONS =============
+
+def add_card_metadata(cards: List[dict]) -> List[dict]:
+    """Give each card a unique, URL-safe ID and a timestamp"""
+    for card in cards:
+        card['id'] = uuid.uuid4().hex
+        card['timestamp'] = datetime.now().isoformat()
+    return cards
+
+def save_session(prefix: str, topic: str, difficulty: str, cards: List[dict]) -> str:
+    """Store a generated deck and return its session ID"""
+    session_id = f"{prefix}_{uuid.uuid4().hex}"
+    study_sessions[session_id] = {
+        "session_id": session_id,
+        "topic": topic,
+        "difficulty": difficulty,
+        "cards": cards,
+        "created_at": datetime.now().isoformat(),
+        "offline_mode": OFFLINE_MODE
+    }
+    return session_id
+
+def find_card(card_id: str) -> dict:
+    """Look up a card across all sessions, or raise a 404"""
+    for session in study_sessions.values():
+        for card in session['cards']:
+            if card['id'] == card_id:
+                return card
+    raise HTTPException(status_code=404, detail="Card not found")
 
 def generate_cards_with_ai(topic: str, difficulty: str, num_cards: int) -> List[dict]:
     """
@@ -215,10 +247,7 @@ Make it engaging, practical, and easy to understand. Use real examples. Return O
         
         cards = json.loads(response_text.strip())
         
-        # Add IDs and timestamps
-        for i, card in enumerate(cards):
-            card['id'] = f"{topic.replace(' ', '_')}_{i}_{datetime.now().timestamp()}"
-            card['timestamp'] = datetime.now().isoformat()
+        add_card_metadata(cards)
         
         print(f"✅ Successfully generated {len(cards)} cards")
         return cards
@@ -230,24 +259,19 @@ Make it engaging, practical, and easy to understand. Use real examples. Return O
 
 def get_fallback_cards(topic: str) -> List[dict]:
     """Fallback cards if AI generation fails or offline mode"""
-    return [
+    return add_card_metadata([
         {
-            "id": f"{topic}_concept_0",
             "type": "concept",
             "title": f"Introduction to {topic}",
-            "content": f"Welcome to {topic}! This is a placeholder card shown because the Gemini AI is currently unavailable. To see real AI-generated content, ensure your GOOGLE_API_KEY is properly set and your API has access to Gemini models.",
-            "timestamp": datetime.now().isoformat()
+            "content": f"Welcome to {topic}! This is a placeholder card shown because the Gemini AI is currently unavailable. To see real AI-generated content, ensure your GOOGLE_API_KEY is properly set and your API has access to Gemini models."
         },
         {
-            "id": f"{topic}_code_1",
             "type": "code",
             "title": "Sample Code",
             "content": "Here's an example of how to work with this topic",
-            "code_example": f"# Example code for {topic}\nprint('Learning {topic}!')\n# Replace with real content when AI is available",
-            "timestamp": datetime.now().isoformat()
+            "code_example": f"# Example code for {topic}\nprint('Learning {topic}!')\n# Replace with real content when AI is available"
         },
         {
-            "id": f"{topic}_quiz_2",
             "type": "quiz",
             "title": "Quick Quiz",
             "content": f"What is {topic}?",
@@ -256,24 +280,19 @@ def get_fallback_cards(topic: str) -> List[dict]:
                 {"option": "B", "text": "The correct definition", "correct": True},
                 {"option": "C", "text": "Alternative definition", "correct": False},
                 {"option": "D", "text": "Another alternative", "correct": False}
-            ],
-            "timestamp": datetime.now().isoformat()
+            ]
         },
         {
-            "id": f"{topic}_takeaway_3",
             "type": "takeaway",
             "title": "Key Points",
-            "content": f"Remember these key points about {topic}:\n1. First important concept\n2. Second important concept\n3. Third important concept",
-            "timestamp": datetime.now().isoformat()
+            "content": f"Remember these key points about {topic}:\n1. First important concept\n2. Second important concept\n3. Third important concept"
         },
         {
-            "id": f"{topic}_challenge_4",
             "type": "challenge",
             "title": "Practice Challenge",
-            "content": f"Try to apply {topic} in a real-world scenario. Think about how you can use these concepts today!",
-            "timestamp": datetime.now().isoformat()
+            "content": f"Try to apply {topic} in a real-world scenario. Think about how you can use these concepts today!"
         }
-    ]
+    ])
 
 def process_pdf_text(file_content: bytes) -> str:
     """Extract text from PDF (using PyPDF2)"""
@@ -292,7 +311,7 @@ def process_pdf_text(file_content: bytes) -> str:
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error processing PDF: {str(e)}")
 
-def generate_cards_from_notes(notes_text: str, title: str) -> List[dict]:
+def generate_cards_from_notes(notes_text: str, title: str, difficulty: str, num_cards: int) -> List[dict]:
     """Generate study cards from user's notes using Gemini"""
     
     if OFFLINE_MODE or not MODEL_NAME:
@@ -303,7 +322,7 @@ def generate_cards_from_notes(notes_text: str, title: str) -> List[dict]:
 
 {notes_text[:3000]}  
 
-Generate 5-7 engaging study cards from this content. Mix different types:
+Generate exactly {num_cards} engaging study cards at {difficulty} level from this content. Mix different types:
 - Concept explanations for key ideas
 - Code examples if there's any code
 - Quiz questions to test understanding
@@ -311,7 +330,18 @@ Generate 5-7 engaging study cards from this content. Mix different types:
 - Practice challenges
 
 Return ONLY valid JSON (NO markdown formatting), matching this structure:
-[{{"type": "concept", "title": "...", "content": "..."}}, ...]"""
+[
+  {{"type": "concept", "title": "...", "content": "..."}},
+  {{"type": "code", "title": "...", "content": "...", "code_example": "..."}},
+  {{"type": "quiz", "title": "...", "content": "Question?", "quiz_options": [
+    {{"option": "A", "text": "...", "correct": false}},
+    {{"option": "B", "text": "...", "correct": true}},
+    {{"option": "C", "text": "...", "correct": false}},
+    {{"option": "D", "text": "...", "correct": false}}
+  ]}},
+  {{"type": "takeaway", "title": "...", "content": "..."}},
+  {{"type": "challenge", "title": "...", "content": "..."}}
+]"""
 
     try:
         print(f"🤖 Generating cards from notes: {title}...")
@@ -328,10 +358,7 @@ Return ONLY valid JSON (NO markdown formatting), matching this structure:
         
         cards = json.loads(response_text.strip())
         
-        # Add metadata
-        for i, card in enumerate(cards):
-            card['id'] = f"{title.replace(' ', '_')}_{i}_{datetime.now().timestamp()}"
-            card['timestamp'] = datetime.now().isoformat()
+        add_card_metadata(cards)
         
         print(f"✅ Generated {len(cards)} cards from notes")
         return cards
@@ -370,13 +397,7 @@ async def generate_cards(request: GenerateCardsRequest):
         )
         
         # Save to session
-        session_id = f"session_{datetime.now().timestamp()}"
-        study_sessions[session_id] = {
-            "topic": request.topic,
-            "cards": cards,
-            "created_at": datetime.now().isoformat(),
-            "offline_mode": OFFLINE_MODE
-        }
+        session_id = save_session("session", request.topic, request.difficulty, cards)
         
         return {
             "success": True,
@@ -392,7 +413,11 @@ async def generate_cards(request: GenerateCardsRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/upload-pdf")
-async def upload_pdf(file: UploadFile = File(...)):
+async def upload_pdf(
+    file: UploadFile = File(...),
+    difficulty: str = Form("beginner"),
+    num_cards: int = Form(5)
+):
     """
     Upload a PDF and generate study cards from it
     """
@@ -407,16 +432,10 @@ async def upload_pdf(file: UploadFile = File(...)):
         print(f"✅ Extracted {len(text)} characters from PDF")
         
         # Generate cards from extracted text
-        cards = generate_cards_from_notes(text, file.filename)
+        cards = generate_cards_from_notes(text, file.filename, difficulty, num_cards)
         
         # Save session
-        session_id = f"pdf_session_{datetime.now().timestamp()}"
-        study_sessions[session_id] = {
-            "source": file.filename,
-            "cards": cards,
-            "created_at": datetime.now().isoformat(),
-            "offline_mode": OFFLINE_MODE
-        }
+        session_id = save_session("pdf_session", file.filename, difficulty, cards)
         
         return {
             "success": True,
@@ -431,21 +450,19 @@ async def upload_pdf(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/upload-notes")
-async def upload_notes(request: UploadNotesRequest):
+async def upload_notes(
+    request: UploadNotesRequest,
+    difficulty: str = "beginner",
+    num_cards: int = 5
+):
     """
     Generate cards from pasted text notes
     """
     try:
         print(f"📝 Processing notes: {request.title}")
-        cards = generate_cards_from_notes(request.text_content, request.title)
+        cards = generate_cards_from_notes(request.text_content, request.title, difficulty, num_cards)
         
-        session_id = f"notes_session_{datetime.now().timestamp()}"
-        study_sessions[session_id] = {
-            "title": request.title,
-            "cards": cards,
-            "created_at": datetime.now().isoformat(),
-            "offline_mode": OFFLINE_MODE
-        }
+        session_id = save_session("notes_session", request.title, difficulty, cards)
         
         return {
             "success": True,
@@ -463,45 +480,56 @@ async def check_answer(request: QuizAnswerRequest):
     """
     Check if a quiz answer is correct
     """
-    # Find the card
-    for session in study_sessions.values():
-        for card in session['cards']:
-            if card['id'] == request.card_id:
-                if card['type'] != 'quiz':
-                    raise HTTPException(status_code=400, detail="Not a quiz card")
-                
-                # Check if answer is correct
-                correct_option = None
-                for option in card['quiz_options']:
-                    if option['correct']:
-                        correct_option = option
-                        break
-                
-                is_correct = correct_option['option'] == request.selected_answer
-                
-                # Update progress
-                user_progress['quizzes_attempted'] += 1
-                if is_correct:
-                    user_progress['quizzes_correct'] += 1
-                
-                return {
-                    "correct": is_correct,
-                    "correct_answer": correct_option['option'],
-                    "explanation": f"The correct answer is {correct_option['option']}: {correct_option['text']}"
-                }
+    card = find_card(request.card_id)
+    if card['type'] != 'quiz':
+        raise HTTPException(status_code=400, detail="Not a quiz card")
     
-    raise HTTPException(status_code=404, detail="Card not found")
+    # Check if answer is correct
+    correct_option = None
+    for option in card['quiz_options']:
+        if option['correct']:
+            correct_option = option
+            break
+    
+    is_correct = correct_option['option'] == request.selected_answer
+    
+    # Update progress
+    user_progress['quizzes_attempted'] += 1
+    if is_correct:
+        user_progress['quizzes_correct'] += 1
+    
+    return {
+        "correct": is_correct,
+        "correct_answer": correct_option['option'],
+        "explanation": f"The correct answer is {correct_option['option']}: {correct_option['text']}"
+    }
 
 @app.post("/api/bookmark/{card_id}")
 async def bookmark_card(card_id: str):
-    """Add card to bookmarks"""
-    if card_id not in user_progress['bookmarks']:
-        user_progress['bookmarks'].append(card_id)
+    """Toggle a card's bookmark"""
+    find_card(card_id)
+    bookmarks = user_progress['bookmarks']
+    bookmarked = card_id not in bookmarks
+    if bookmarked:
+        bookmarks.append(card_id)
+    else:
+        bookmarks.remove(card_id)
     
     return {
         "success": True,
-        "bookmarked": True,
-        "total_bookmarks": len(user_progress['bookmarks'])
+        "bookmarked": bookmarked,
+        "total_bookmarks": len(bookmarks)
+    }
+
+@app.post("/api/view/{card_id}")
+async def view_card(card_id: str):
+    """Record that a card was viewed (each card counts once)"""
+    find_card(card_id)
+    user_progress['cards_viewed'].add(card_id)
+    
+    return {
+        "success": True,
+        "cards_viewed": len(user_progress['cards_viewed'])
     }
 
 @app.get("/api/progress")
@@ -511,13 +539,18 @@ async def get_progress():
     if user_progress['quizzes_attempted'] > 0:
         accuracy = (user_progress['quizzes_correct'] / user_progress['quizzes_attempted']) * 100
     
+    bookmarks = [find_card(card_id) for card_id in user_progress['bookmarks']]
+    
     return {
-        "cards_completed": user_progress['cards_completed'],
+        "cards_viewed": len(user_progress['cards_viewed']),
         "quizzes_attempted": user_progress['quizzes_attempted'],
         "quizzes_correct": user_progress['quizzes_correct'],
         "accuracy": round(accuracy, 1),
         "study_streak": user_progress['study_streak'],
-        "bookmarks": len(user_progress['bookmarks'])
+        "bookmarks": [
+            {"id": card['id'], "title": card['title'], "type": card['type']}
+            for card in bookmarks
+        ]
     }
 
 @app.get("/api/sessions")
@@ -527,7 +560,8 @@ async def get_sessions():
         "sessions": [
             {
                 "session_id": sid,
-                "topic": session.get('topic', session.get('title', 'Unknown')),
+                "topic": session['topic'],
+                "difficulty": session['difficulty'],
                 "num_cards": len(session['cards']),
                 "created_at": session['created_at'],
                 "offline_mode": session.get('offline_mode', False)
