@@ -1,4 +1,4 @@
-"""Process setup shared by every backend variant. Call init() before reading any API key."""
+"""Process setup. Call init() before reading any API key."""
 
 import sys
 from pathlib import Path

@@ -1,13 +1,16 @@
 """API contract tests. They run without an API key, so no AI provider is called."""
 
+import asyncio
 import io
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
-import PyPDF2
+import httpx
+import pypdf
 import pytest
 from fastapi.testclient import TestClient
 
@@ -16,6 +19,7 @@ sys.path.insert(0, str(BACKEND))
 # An empty value stops backend/.env from supplying a real key.
 os.environ["GOOGLE_API_KEY"] = ""
 
+import ai  # noqa: E402
 import bootstrap  # noqa: E402
 import main  # noqa: E402
 import web  # noqa: E402
@@ -41,18 +45,14 @@ def fake_ai(monkeypatch):
         reply = json.dumps([CONCEPT])
         prompts = []
 
-        def __init__(self, name):
-            pass
-
-        def generate_content(self, prompt):
-            FakeAI.prompts.append(prompt)
-            if isinstance(FakeAI.reply, Exception):
-                raise FakeAI.reply
-            return type("Response", (), {"text": FakeAI.reply})
+    async def generate_json(client, models, prompt):
+        FakeAI.prompts.append(prompt)
+        if isinstance(FakeAI.reply, Exception):
+            raise FakeAI.reply
+        return FakeAI.reply
 
     monkeypatch.setattr(main, "OFFLINE_MODE", False)
-    monkeypatch.setattr(main, "MODEL_NAME", "models/fake")
-    monkeypatch.setattr(main.genai, "GenerativeModel", FakeAI)
+    monkeypatch.setattr(ai, "generate_json", generate_json)
     return FakeAI
 
 
@@ -63,7 +63,7 @@ def post_pdf(content, name="doc.pdf", **data):
 
 
 def blank_pdf():
-    writer = PyPDF2.PdfWriter()
+    writer = pypdf.PdfWriter()
     writer.add_blank_page(200, 200)
     out = io.BytesIO()
     writer.write(out)
@@ -156,7 +156,6 @@ def test_every_source_appears_in_session_history(monkeypatch):
 
 
 def test_upload_settings_reach_the_ai_prompt(fake_ai):
-    fake_ai.prompts.clear()
     res = client.post(
         "/api/upload-notes?difficulty=advanced&num_cards=7",
         json={"text_content": "text", "title": "Notes"},
@@ -203,10 +202,96 @@ def test_invalid_ai_cards_are_dropped(fake_ai):
     assert [c["type"] for c in generate()["cards"]] == ["concept", "quiz"]
 
 
-def test_model_choice_never_falls_back_to_a_non_text_model():
+def test_only_known_text_models_are_used():
+    lite, flash = "models/gemini-flash-lite-latest", "models/gemini-flash-latest"
     speech = "models/gemini-2.5-flash-preview-tts"
-    assert main.pick_model([speech, "models/gemini-flash-latest"]) == "models/gemini-flash-latest"
-    assert main.pick_model([speech]) is None
+    assert ai.usable_models([speech, flash, lite]) == [lite, flash]
+    assert ai.usable_models([speech]) == []
+
+
+def fake_gemini(replies):
+    """A client whose models each return text or raise, and that records the calls."""
+    calls = []
+
+    async def generate_content(*, model, contents, config):
+        calls.append(model)
+        if isinstance(replies[model], Exception):
+            raise replies[model]
+        return SimpleNamespace(text=replies[model])
+
+    models = SimpleNamespace(generate_content=generate_content)
+    return SimpleNamespace(aio=SimpleNamespace(models=models)), calls
+
+
+def test_next_model_is_tried_when_one_fails():
+    client_, calls = fake_gemini({"a": TimeoutError(), "b": "", "c": "[]", "d": "unused"})
+    assert asyncio.run(ai.generate_json(client_, ["a", "b", "c", "d"], "p")) == "[]"
+    assert calls == ["a", "b", "c"]
+
+
+def test_error_when_every_model_fails():
+    client_, _ = fake_gemini({"a": TimeoutError(), "b": TimeoutError()})
+    with pytest.raises(RuntimeError):
+        asyncio.run(ai.generate_json(client_, ["a", "b"], "p"))
+
+
+class FakeClient:
+    """Stands in for genai.Client; .outcome is a model list or an exception."""
+
+    outcome = []
+
+    def __init__(self, **kwargs):
+        self.models = self
+
+    def list(self):
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return [ai.types.Model(name=name) for name in self.outcome]
+
+
+def api_error(code):
+    return ai.errors.APIError(code, {"error": {"message": "x", "status": "X"}})
+
+
+@pytest.mark.parametrize(
+    "outcome, models",
+    [
+        (["models/other", "models/gemini-pro-latest"], ["models/gemini-pro-latest"]),
+        (["models/other"], []),
+        (api_error(400), []),  # Google's response to an invalid key
+        (api_error(403), []),
+        (api_error(503), ai.PREFERRED_MODELS),
+        (ConnectionError("no network"), ai.PREFERRED_MODELS),
+    ],
+)
+def test_connect_is_offline_only_without_a_usable_key_or_model(monkeypatch, outcome, models):
+    monkeypatch.setattr(FakeClient, "outcome", outcome)
+    monkeypatch.setattr(ai.genai, "Client", FakeClient)
+    client_, models_ = ai.connect("key")
+    assert models_ == models
+    assert (client_ is None) == (models == [])
+
+
+def test_other_requests_are_served_while_cards_generate(fake_ai, monkeypatch):
+    async def scenario():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_reply(*args):
+            started.set()
+            await release.wait()
+            return fake_ai.reply
+
+        monkeypatch.setattr(ai, "generate_json", slow_reply)
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as c:
+            deck = asyncio.create_task(c.post("/api/generate-cards", json={"topic": "x"}))
+            await asyncio.wait_for(started.wait(), 5)
+            health = await asyncio.wait_for(c.get("/"), 5)
+            assert not deck.done()
+            release.set()
+            return health.status_code, (await deck).status_code
+
+    assert asyncio.run(scenario()) == (200, 200)
 
 
 def test_missing_key_is_reported_as_offline_mode():
@@ -272,11 +357,9 @@ def test_env_file_is_loaded_without_overriding_real_variables(tmp_path, monkeypa
     assert os.environ["SC_TEST_SET"] == "from_shell"
 
 
-@pytest.mark.parametrize("module", ["main", "main_grok", "main_huggingface"])
-def test_backend_starts_when_output_is_not_utf8(module):
-    keys = ("GOOGLE_API_KEY", "XAI_API_KEY", "GROK_API_KEY", "HUGGINGFACE_API_KEY", "HF_TOKEN")
-    env = {**os.environ, **dict.fromkeys(keys, ""), "PYTHONIOENCODING": "cp1252"}
+def test_backend_starts_when_output_is_not_utf8():
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
     result = subprocess.run(
-        [sys.executable, "-c", f"import {module}"], cwd=BACKEND, env=env, capture_output=True
+        [sys.executable, "-c", "import main"], cwd=BACKEND, env=env, capture_output=True
     )
     assert result.returncode == 0, result.stderr.decode(errors="replace")

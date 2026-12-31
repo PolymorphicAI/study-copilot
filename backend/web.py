@@ -1,4 +1,4 @@
-"""Local-only web setup shared by every backend variant."""
+"""Local-only web setup."""
 
 from pathlib import Path
 

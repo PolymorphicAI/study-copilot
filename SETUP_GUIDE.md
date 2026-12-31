@@ -7,7 +7,7 @@ Follow this step-by-step guide to set up the Study Copilot platform on your loca
 ## 📌 Prerequisites
 
 Before starting, ensure you have the following installed:
-- **Python**: Version 3.8 or higher.
+- **Python**: Version 3.11 or higher.
 - **Web Browser**: Any modern web browser (Google Chrome, Firefox, Microsoft Edge, Safari).
 
 ---
@@ -44,7 +44,7 @@ Creating a virtual environment isolates dependencies for this project:
   ```
 
 ### 3. Install Dependencies
-Run the command below to install FastAPI, PyPDF2, Gemini integrations, and related packages:
+Run the command below to install FastAPI, pypdf, Gemini integrations, and related packages:
 ```bash
 pip install -r backend/requirements.txt
 ```
@@ -107,7 +107,7 @@ The tests need no API key and make no AI calls.
 - Restart the FastAPI server after changing the `.env` file for the new configuration to load.
 
 ### 3. PDF Upload fails or crashes
-- Ensure the file you are uploading is a valid, readable PDF. Scan/OCR-less image-only PDFs may not extract text successfully using `PyPDF2`.
+- Ensure the file you are uploading is a valid, readable PDF. Scan/OCR-less image-only PDFs may not extract text successfully using `pypdf`.
 - Large PDF documents are automatically truncated at 3,000 characters by the backend to avoid exceeding the prompt limits of Gemini's context model.
 
 ### 4. Keyboard controls are not working

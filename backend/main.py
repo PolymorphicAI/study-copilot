@@ -1,93 +1,28 @@
 """
 Study Copilot - AI-Powered Learning Platform
-Main FastAPI Backend - Gemini Version with Model Detection
+FastAPI backend
 """
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 from typing import Annotated, List, Literal, Optional
-import google.generativeai as genai
+from starlette.concurrency import run_in_threadpool
 import os
 from datetime import datetime
+import io
 import json
 import uuid
 
+from pypdf import PdfReader
+
+import ai
 import bootstrap
 import web
 
 bootstrap.init()
 
-# Text models to use, best first. The "latest" aliases follow Google's current
-# release, so they keep working when a specific version is retired.
-PREFERRED_MODELS = [
-    'models/gemini-flash-latest',
-    'models/gemini-flash-lite-latest',
-    'models/gemini-pro-latest',
-]
-
-def pick_model(available_models):
-    """Return the best usable model, or None. Never guesses: many models can't write text."""
-    return next((m for m in PREFERRED_MODELS if m in available_models), None)
-
-# Check for API Key at startup
-api_key = os.environ.get("GOOGLE_API_KEY")
-if not api_key:
-    print("\n" + "="*70)
-    print("⚠️  WARNING: GOOGLE_API_KEY not found!")
-    print("="*70)
-    print("\nTo enable Gemini AI features:")
-    print("1. Get your API key from: https://makersuite.google.com/app/apikey")
-    print("2. Set it in your terminal:")
-    print("   export GOOGLE_API_KEY='your-key-here'")
-    print("3. Restart this script")
-    print("\nRunning in OFFLINE MODE with fallback cards.")
-    print("="*70 + "\n")
-    OFFLINE_MODE = True
-    MODEL_NAME = None
-else:
-    print("\n✅ GOOGLE_API_KEY found! Configuring Gemini AI...")
-    try:
-        genai.configure(api_key=api_key)
-        print("✅ Gemini API configured successfully!")
-        
-        # List available models and find the best one
-        print("\n📋 Checking available models...")
-        available_models = []
-        try:
-            models = genai.list_models()
-            for model in models:
-                # Print available models
-                if 'generateContent' in model.supported_generation_methods:
-                    available_models.append(model.name)
-                    print(f"   ✓ {model.name}")
-            
-            MODEL_NAME = pick_model(available_models)
-            if MODEL_NAME:
-                print(f"\n✅ Selected model: {MODEL_NAME}")
-                OFFLINE_MODE = False
-            else:
-                print("\n❌ No compatible models found!")
-                OFFLINE_MODE = True
-                MODEL_NAME = None
-        
-        except Exception as e:
-            print(f"⚠️  Could not list models: {e}")
-            print("Trying the preferred model directly...")
-            try:
-                test_model = genai.GenerativeModel(PREFERRED_MODELS[0].replace('models/', ''))
-                test_model.generate_content("test")
-                MODEL_NAME = PREFERRED_MODELS[0]
-                OFFLINE_MODE = False
-                print(f"✅ Using fallback model: {MODEL_NAME}")
-            except:
-                OFFLINE_MODE = True
-                MODEL_NAME = None
-            
-    except Exception as e:
-        print(f"⚠️  Error configuring Gemini: {e}")
-        print("Running in OFFLINE MODE with fallback cards.")
-        OFFLINE_MODE = True
-        MODEL_NAME = None
+AI_CLIENT, AI_MODELS = ai.connect(os.environ.get("GOOGLE_API_KEY"))
+OFFLINE_MODE = AI_CLIENT is None
 
 app = FastAPI(title="Study Copilot API", version="1.0.0")
 
@@ -194,12 +129,11 @@ def parse_cards(response_text: str) -> List[dict]:
         raise ValueError("no valid cards in the response")
     return cards
 
-def ask_gemini(prompt: str) -> List[dict]:
+async def ask_gemini(prompt: str) -> List[dict]:
     """Send a prompt to Gemini and return validated cards, or raise a 502"""
     try:
-        print(f"🤖 Generating cards with {MODEL_NAME}...")
-        model = genai.GenerativeModel(MODEL_NAME.replace('models/', ''))
-        response_text = model.generate_content(prompt).text
+        print("🤖 Generating cards...")
+        response_text = await ai.generate_json(AI_CLIENT, AI_MODELS, prompt)
     except Exception as e:
         print(f"❌ Gemini request failed: {e}")
         raise HTTPException(
@@ -216,12 +150,12 @@ def ask_gemini(prompt: str) -> List[dict]:
     print(f"✅ Generated {len(cards)} cards")
     return add_card_metadata(cards)
 
-def generate_cards_with_ai(topic: str, difficulty: str, num_cards: int) -> List[dict]:
+async def generate_cards_with_ai(topic: str, difficulty: str, num_cards: int) -> List[dict]:
     """
     Use Gemini to generate study cards based on topic
     """
     
-    if OFFLINE_MODE or not MODEL_NAME:
+    if OFFLINE_MODE:
         print(f"📖 OFFLINE MODE: Using fallback cards for '{topic}'")
         return get_fallback_cards(topic)
     
@@ -272,7 +206,7 @@ Return ONLY a JSON array with this exact structure (NO markdown, NO code blocks)
 
 Make it engaging, practical, and easy to understand. Use real examples. Return ONLY valid JSON."""
 
-    return ask_gemini(prompt)
+    return await ask_gemini(prompt)
 
 def get_fallback_cards(topic: str) -> List[dict]:
     """Placeholder cards for offline mode (no working API key)"""
@@ -312,12 +246,9 @@ def get_fallback_cards(topic: str) -> List[dict]:
     ])
 
 def process_pdf_text(file_content: bytes) -> str:
-    """Extract text from PDF (using PyPDF2)"""
-    import PyPDF2
-    import io
-    
+    """Extract text from PDF"""
     try:
-        pdf_reader = PyPDF2.PdfReader(io.BytesIO(file_content))
+        pdf_reader = PdfReader(io.BytesIO(file_content))
         text = "".join(page.extract_text() for page in pdf_reader.pages)
     except Exception as e:
         print(f"❌ Could not read PDF: {e}")
@@ -327,10 +258,10 @@ def process_pdf_text(file_content: bytes) -> str:
         raise HTTPException(status_code=422, detail="No text found in this PDF. Scanned or image-only PDFs are not supported.")
     return text
 
-def generate_cards_from_notes(notes_text: str, title: str, difficulty: str, num_cards: int) -> List[dict]:
+async def generate_cards_from_notes(notes_text: str, title: str, difficulty: str, num_cards: int) -> List[dict]:
     """Generate study cards from user's notes using Gemini"""
     
-    if OFFLINE_MODE or not MODEL_NAME:
+    if OFFLINE_MODE:
         print(f"📖 OFFLINE MODE: Using fallback cards for notes")
         return get_fallback_cards(title)
     
@@ -359,7 +290,7 @@ Return ONLY valid JSON (NO markdown formatting), matching this structure:
   {{"type": "challenge", "title": "...", "content": "..."}}
 ]"""
 
-    return ask_gemini(prompt)
+    return await ask_gemini(prompt)
 
 # ============= API ENDPOINTS =============
 
@@ -373,7 +304,7 @@ async def root():
         "version": "1.0.0",
         "ai_provider": "Google Gemini",
         "mode": mode,
-        "model": MODEL_NAME,
+        "model": AI_MODELS[0] if AI_MODELS else None,
         "offline_mode": OFFLINE_MODE,
         "message": "To unlock dynamic real-time AI study cards, please set your GOOGLE_API_KEY and ensure your API has access to Gemini models." if OFFLINE_MODE else "✅ Connected to Gemini AI!"
     }
@@ -383,7 +314,7 @@ async def generate_cards(request: GenerateCardsRequest):
     """
     Generate study cards for a topic using Gemini
     """
-    cards = generate_cards_with_ai(
+    cards = await generate_cards_with_ai(
         topic=request.topic,
         difficulty=request.difficulty,
         num_cards=request.num_cards
@@ -415,10 +346,11 @@ async def upload_pdf(
     if len(content) > MAX_PDF_BYTES:
         raise HTTPException(status_code=413, detail="PDF is too large (20 MB maximum)")
     
-    text = process_pdf_text(content)
+    # Parsing is slow for big PDFs, so keep it off the event loop
+    text = await run_in_threadpool(process_pdf_text, content)
     print(f"✅ Extracted {len(text)} characters from PDF")
     
-    cards = generate_cards_from_notes(text, file.filename, difficulty, num_cards)
+    cards = await generate_cards_from_notes(text, file.filename, difficulty, num_cards)
     session_id = save_session("pdf_session", file.filename, difficulty, cards)
     
     return {
@@ -438,7 +370,7 @@ async def upload_notes(
     """
     Generate cards from pasted text notes
     """
-    cards = generate_cards_from_notes(request.text_content, request.title, difficulty, num_cards)
+    cards = await generate_cards_from_notes(request.text_content, request.title, difficulty, num_cards)
     session_id = save_session("notes_session", request.title, difficulty, cards)
     
     return {
@@ -558,8 +490,6 @@ if __name__ == "__main__":
     print("🎓 Study Copilot Backend Starting...")
     print("="*70)
     print(f"Mode: {'🔴 OFFLINE SANDBOX' if OFFLINE_MODE else '🟢 CONNECTED TO GEMINI'}")
-    if MODEL_NAME:
-        print(f"Model: {MODEL_NAME}")
     print("Open the app: http://localhost:8000/app")
     print(f"API Docs: http://localhost:8000/docs")
     print("="*70 + "\n")

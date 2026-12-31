@@ -24,11 +24,11 @@ Below is a high-level representation of how the HTML5/Vanilla JS frontend intera
                |              |               |
                |              |               | PDF Text
         In-memory Data        | Pydantic      | Extraction
-         (Session/Stats)      | Validation    | (PyPDF2)
+         (Session/Stats)      | Validation    | (pypdf)
                               v               v
                    +----------+---------------+------+
                    |      Google Gemini API          |
-                   |     (gemini-flash-latest)       |
+                   |   (gemini-flash-lite-latest)    |
                    +---------------------------------+
 ```
 
@@ -61,11 +61,11 @@ Below is a high-level representation of how the HTML5/Vanilla JS frontend intera
 - **Scripting**: Pure Vanilla JS (no third-party frameworks, libraries, or builders).
 
 ### Backend
-- **Engine**: Python 3.8+ & FastAPI.
-- **AI Model**: Google Gemini API (`gemini-flash-latest` model).
+- **Engine**: Python 3.11+ & FastAPI.
+- **AI Model**: Google Gemini API (`gemini-flash-lite-latest`, falling back to `gemini-flash-latest` and `gemini-pro-latest`).
 - **Libraries**:
-  - `google-generativeai` for AI calls.
-  - `PyPDF2` for local text extraction from multipart file uploads.
+  - `google-genai` for AI calls.
+  - `pypdf` for local text extraction from multipart file uploads.
   - `python-multipart` for forms processing.
   - `pydantic` for data validation schemas.
   - `python-dotenv` for config management.
