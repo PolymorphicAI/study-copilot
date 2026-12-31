@@ -13,6 +13,10 @@ from datetime import datetime
 import json
 import requests
 
+import bootstrap
+
+bootstrap.init()
+
 # Check for HF Token at startup
 hf_token = os.environ.get("HUGGINGFACE_API_KEY") or os.environ.get("HF_TOKEN")
 

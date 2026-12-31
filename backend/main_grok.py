@@ -12,6 +12,10 @@ from datetime import datetime
 import json
 import requests
 
+import bootstrap
+
+bootstrap.init()
+
 # Check for API Key at startup - try XAI_API_KEY first, then GROK_API_KEY
 api_key = os.environ.get("XAI_API_KEY") or os.environ.get("GROK_API_KEY")
 
