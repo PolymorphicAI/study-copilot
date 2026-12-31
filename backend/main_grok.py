@@ -4,7 +4,6 @@ Main FastAPI Backend - Grok Version (X.AI)
 """
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional
 import os
@@ -13,6 +12,7 @@ import json
 import requests
 
 import bootstrap
+import web
 
 bootstrap.init()
 
@@ -44,21 +44,13 @@ elif api_key.startswith("your-") or api_key == "placeholder":
     OFFLINE_MODE = True
 else:
     print(f"\n✅ XAI_API_KEY found!")
-    print(f"   Key (masked): {api_key[:20]}...{api_key[-10:]}")
     print("\n✅ Grok API configured successfully!")
     print("="*70 + "\n")
     OFFLINE_MODE = False
 
 app = FastAPI(title="Study Copilot API - Grok", version="1.0.0")
 
-# CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+web.setup(app)
 
 # ============= DATA MODELS =============
 
@@ -546,8 +538,8 @@ if __name__ == "__main__":
     print("="*70)
     print(f"Mode: {'🔴 OFFLINE' if OFFLINE_MODE else '🟢 GROK AI ENABLED'}")
     print(f"AI Provider: Grok (X.AI)")
-    print(f"Server: http://localhost:8000")
+    print("Open the app: http://localhost:8000/app")
     print(f"API Docs: http://localhost:8000/docs")
     print("="*70 + "\n")
     
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host=web.HOST, port=8000)

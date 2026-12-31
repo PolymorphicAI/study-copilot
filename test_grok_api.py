@@ -33,7 +33,6 @@ def test_grok_api():
         return False
     
     print(f"✅ XAI_API_KEY is set")
-    print(f"   Value: {api_key[:20]}...{api_key[-10:]} (masked)")
     
     # Step 2: Test API connection
     print("\nStep 2: Testing Grok API connection...")

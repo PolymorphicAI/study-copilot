@@ -74,12 +74,12 @@ cd backend
 uvicorn main:app --reload --port 8000
 ```
 You should see output indicating that the backend server is running:
-`INFO:     Uvicorn server running on http://0.0.0.0:8000 (Press CTRL+C to quit)`
+`INFO:     Uvicorn server running on http://127.0.0.1:8000 (Press CTRL+C to quit)`
 
 *Note: You can verify the API is running by opening `http://localhost:8000/docs` in your browser to view the interactive API swagger documentation.*
 
 ### 2. Open the Frontend Application
-1. Double-click or open `study-copilot-full.html` in your browser.
+1. Open `http://localhost:8000/app` in your browser. (Double-clicking `study-copilot-full.html` also works: it switches to that address if the server is running, and otherwise runs an offline demo.)
 2. Look at the top right of the page: you should see a green status dot with **"AI Online"** (or **"Sandbox Mode"** if running locally without a key).
 3. Type in a topic, choose a difficulty, and click **Start Learning**!
 
@@ -99,10 +99,10 @@ The tests need no API key and make no AI calls.
 
 ### 1. "Backend Offline" indicator in the browser
 - Check if your FastAPI terminal process crashed. If so, restart it with `python backend/main.py`.
-- Ensure the server is listening on port `8000` (the default port the frontend queries). If running on another port, change the `PORT` env variable.
-- Check for CORS blocks. By default, CORS is set to allow all origins `["*"]` in `main.py`.
+- Ensure the server is listening on port `8000` and that you opened the page at `http://localhost:8000/app`. The server only accepts connections from this computer.
+- If you opened the HTML file directly before starting the server, reload the page.
 
-### 2. Cards loading but showing "Offline Sandbox Mode"
+### 2. "Sandbox Mode" and placeholder cards
 - This means your API key is missing or invalid. Check that the `.env` file exists in the `backend/` folder and contains `GOOGLE_API_KEY=AIzaSy...` (without spaces around the `=` sign).
 - Restart the FastAPI server after changing the `.env` file for the new configuration to load.
 

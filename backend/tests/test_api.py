@@ -1,6 +1,7 @@
 """API contract tests. They run without an API key, so no AI provider is called."""
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -17,8 +18,11 @@ os.environ["GOOGLE_API_KEY"] = ""
 
 import bootstrap  # noqa: E402
 import main  # noqa: E402
+import web  # noqa: E402
 
-client = TestClient(main.app)
+client = TestClient(main.app, base_url="http://localhost")
+
+CONCEPT = {"type": "concept", "title": "T", "content": "C"}
 
 
 @pytest.fixture(autouse=True)
@@ -27,6 +31,43 @@ def reset_state():
     main.user_progress.update(
         cards_viewed=set(), quizzes_correct=0, quizzes_attempted=0, bookmarks=[]
     )
+
+
+@pytest.fixture
+def fake_ai(monkeypatch):
+    """Pretend a key is set. Assign .reply (text or an exception); read .prompts."""
+
+    class FakeAI:
+        reply = json.dumps([CONCEPT])
+        prompts = []
+
+        def __init__(self, name):
+            pass
+
+        def generate_content(self, prompt):
+            FakeAI.prompts.append(prompt)
+            if isinstance(FakeAI.reply, Exception):
+                raise FakeAI.reply
+            return type("Response", (), {"text": FakeAI.reply})
+
+    monkeypatch.setattr(main, "OFFLINE_MODE", False)
+    monkeypatch.setattr(main, "MODEL_NAME", "models/fake")
+    monkeypatch.setattr(main.genai, "GenerativeModel", FakeAI)
+    return FakeAI
+
+
+def post_pdf(content, name="doc.pdf", **data):
+    return client.post(
+        "/api/upload-pdf", files={"file": (name, content, "application/pdf")}, data=data
+    )
+
+
+def blank_pdf():
+    writer = PyPDF2.PdfWriter()
+    writer.add_blank_page(200, 200)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
 
 
 def generate(topic="Python"):
@@ -93,11 +134,8 @@ def test_card_ids_are_unique_and_work_in_urls():
     assert client.post(f"/api/bookmark/{cards[0]['id']}").status_code == 200
 
 
-def test_every_source_appears_in_session_history():
-    writer = PyPDF2.PdfWriter()
-    writer.add_blank_page(200, 200)
-    pdf = io.BytesIO()
-    writer.write(pdf)
+def test_every_source_appears_in_session_history(monkeypatch):
+    monkeypatch.setattr(main, "process_pdf_text", lambda content: "text")
 
     ids = {
         generate("Topic")["session_id"]: ("Topic", "advanced"),
@@ -105,11 +143,9 @@ def test_every_source_appears_in_session_history():
             "/api/upload-notes?difficulty=intermediate&num_cards=3",
             json={"text_content": "text", "title": "Notes"},
         ).json()["session_id"]: ("Notes", "intermediate"),
-        client.post(
-            "/api/upload-pdf",
-            files={"file": ("doc.pdf", pdf.getvalue(), "application/pdf")},
-            data={"difficulty": "advanced", "num_cards": "3"},
-        ).json()["session_id"]: ("doc.pdf", "advanced"),
+        post_pdf(b"x", "doc.PDF", difficulty="advanced", num_cards="3").json()[
+            "session_id"
+        ]: ("doc.PDF", "advanced"),
     }
     listed = client.get("/api/sessions").json()["sessions"]
     assert {s["session_id"]: (s["topic"], s["difficulty"]) for s in listed} == ids
@@ -119,29 +155,109 @@ def test_every_source_appears_in_session_history():
         assert (session["session_id"], session["topic"]) == (session_id, topic)
 
 
-def test_upload_settings_reach_the_ai_prompt(monkeypatch):
-    prompts = []
-
-    class FakeModel:
-        def __init__(self, name):
-            pass
-
-        def generate_content(self, prompt):
-            prompts.append(prompt)
-            return type("Response", (), {"text": '[{"type": "concept", "title": "T", "content": "C"}]'})
-
-    monkeypatch.setattr(main, "OFFLINE_MODE", False)
-    monkeypatch.setattr(main, "MODEL_NAME", "models/fake")
-    monkeypatch.setattr(main.genai, "GenerativeModel", FakeModel)
-
+def test_upload_settings_reach_the_ai_prompt(fake_ai):
+    fake_ai.prompts.clear()
     res = client.post(
         "/api/upload-notes?difficulty=advanced&num_cards=7",
         json={"text_content": "text", "title": "Notes"},
     )
     assert res.json()["cards"][0]["title"] == "T"
-    assert "exactly 7" in prompts[0]
-    assert "advanced level" in prompts[0]
-    assert '"quiz_options"' in prompts[0]
+    assert "exactly 7" in fake_ai.prompts[0]
+    assert "advanced level" in fake_ai.prompts[0]
+    assert '"quiz_options"' in fake_ai.prompts[0]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [RuntimeError("secret detail"), "Sorry, I can't.", "[]", '["text"]', '[{"type": "quiz"}]'],
+)
+def test_ai_failure_is_an_error_not_a_placeholder_deck(fake_ai, reply):
+    fake_ai.reply = reply
+    responses = [
+        client.post("/api/generate-cards", json={"topic": "Python"}),
+        client.post("/api/upload-notes", json={"text_content": "text", "title": "N"}),
+    ]
+    for res in responses:
+        assert res.status_code == 502
+        assert "secret detail" not in res.json()["detail"]
+    assert client.get("/api/sessions").json()["sessions"] == []
+
+
+def test_invalid_ai_cards_are_dropped(fake_ai):
+    def quiz(*correct):
+        options = [
+            {"option": letter, "text": letter, "correct": c} for letter, c in zip("ABCD", correct)
+        ]
+        return {"type": "quiz", "title": "Q", "content": "?", "quiz_options": options}
+
+    fake_ai.reply = "Here you go:\n```json\n" + json.dumps(
+        [
+            CONCEPT,
+            quiz(True, False),
+            quiz(False, False),
+            quiz(True, True),
+            {**CONCEPT, "type": '"><script>'},
+            {"type": "concept", "title": "no content"},
+        ]
+    ) + "\n```"
+    assert [c["type"] for c in generate()["cards"]] == ["concept", "quiz"]
+
+
+def test_model_choice_never_falls_back_to_a_non_text_model():
+    speech = "models/gemini-2.5-flash-preview-tts"
+    assert main.pick_model([speech, "models/gemini-flash-latest"]) == "models/gemini-flash-latest"
+    assert main.pick_model([speech]) is None
+
+
+def test_missing_key_is_reported_as_offline_mode():
+    assert generate()["offline_mode"] is True
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"topic": "   "},
+        {"topic": "x" * 201},
+        {"topic": "ok", "num_cards": 2},
+        {"topic": "ok", "num_cards": 11},
+        {"topic": "ok", "difficulty": "expert"},
+    ],
+)
+def test_bad_topic_requests_are_rejected(body):
+    assert client.post("/api/generate-cards", json=body).status_code == 422
+
+
+def test_bad_uploads_are_rejected(monkeypatch):
+    notes = {"text_content": "text", "title": "N"}
+    assert client.post("/api/upload-notes?num_cards=99", json=notes).status_code == 422
+    assert client.post("/api/upload-notes", json={**notes, "text_content": " "}).status_code == 422
+    assert post_pdf(b"x", num_cards="99").status_code == 422
+    assert post_pdf(b"x", difficulty="expert").status_code == 422
+    assert post_pdf(b"x", "notes.txt").status_code == 400
+    assert post_pdf(b"not a pdf").status_code == 400
+    no_text = post_pdf(blank_pdf())
+    assert no_text.status_code == 422
+    assert "No text found" in no_text.json()["detail"]
+    monkeypatch.setattr(main, "MAX_PDF_BYTES", 10)
+    assert post_pdf(b"x" * 11).status_code == 413
+
+
+def test_page_is_served_and_other_sites_are_refused():
+    page = client.get("/app")
+    assert page.status_code == 200
+    assert "<title>" in page.text
+
+    def bookmark(origin):
+        return client.post("/api/bookmark/nope", headers={"Origin": origin}).status_code
+
+    assert bookmark("http://localhost") == 404  # allowed through; the card is unknown
+    assert bookmark("https://evil.example") == 403
+    assert bookmark("null") == 403
+
+    cross_site = client.get("/api/sessions", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in cross_site.headers
+    assert client.get("/", headers={"Host": "evil.example"}).status_code == 400
+    assert web.HOST == "127.0.0.1"
 
 
 def test_env_file_is_loaded_without_overriding_real_variables(tmp_path, monkeypatch):

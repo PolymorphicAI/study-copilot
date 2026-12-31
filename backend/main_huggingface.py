@@ -5,7 +5,6 @@ Uses free open-source models like Mistral, Llama, Zephyr
 """
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional
 import os
@@ -14,6 +13,7 @@ import json
 import requests
 
 import bootstrap
+import web
 
 bootstrap.init()
 
@@ -38,7 +38,6 @@ if not hf_token:
     MODEL = None
 else:
     print(f"\n✅ HUGGINGFACE_API_KEY found!")
-    print(f"   Token (masked): {hf_token[:20]}...{hf_token[-10:]}")
     
     # Use a free open-source model
     # Options: mistralai/Mistral-7B-Instruct-v0.2, meta-llama/Llama-2-7b-chat, HuggingFaceH4/zephyr-7b-beta
@@ -51,14 +50,7 @@ else:
 
 app = FastAPI(title="Study Copilot API - Hugging Face", version="1.0.0")
 
-# CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+web.setup(app)
 
 # ============= DATA MODELS =============
 
@@ -473,8 +465,8 @@ async def get_session(session_id: str):
 if __name__ == "__main__":
     import uvicorn
     
-    print(f"Server: http://localhost:8000")
+    print("Open the app: http://localhost:8000/app")
     print(f"API Docs: http://localhost:8000/docs")
     print("="*70 + "\n")
     
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host=web.HOST, port=8000)

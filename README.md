@@ -28,7 +28,7 @@ Below is a high-level representation of how the HTML5/Vanilla JS frontend intera
                               v               v
                    +----------+---------------+------+
                    |      Google Gemini API          |
-                   |      (gemini-1.5-flash)         |
+                   |     (gemini-flash-latest)       |
                    +---------------------------------+
 ```
 
@@ -62,7 +62,7 @@ Below is a high-level representation of how the HTML5/Vanilla JS frontend intera
 
 ### Backend
 - **Engine**: Python 3.8+ & FastAPI.
-- **AI Model**: Google Gemini API (`gemini-1.5-flash` model).
+- **AI Model**: Google Gemini API (`gemini-flash-latest` model).
 - **Libraries**:
   - `google-generativeai` for AI calls.
   - `PyPDF2` for local text extraction from multipart file uploads.
@@ -79,6 +79,7 @@ Detailed specifications for endpoints exposed at `http://localhost:8000/api/`:
 
 | Method | Endpoint | Description | Payload Schema | Response Schema |
 | :--- | :--- | :--- | :--- | :--- |
+| **GET** | `/app` | The web page itself (outside `/api/`) | None | HTML |
 | **GET** | `/` | API Health & AI Status | None | `{status, app, ai_provider, mode}` |
 | **POST** | `/api/generate-cards` | Generates study deck | `{topic, difficulty, num_cards}` | `{success, session_id, cards, total_cards}` |
 | **POST** | `/api/upload-pdf` | Generates cards from PDF | Form data (`file`, `difficulty`, `num_cards`) | `{success, session_id, cards, source_file}` |
@@ -89,6 +90,10 @@ Detailed specifications for endpoints exposed at `http://localhost:8000/api/`:
 | **GET** | `/api/progress` | Retrieves user metrics | None | `{cards_viewed, quizzes_attempted, quizzes_correct, accuracy, bookmarks, study_streak}` |
 | **GET** | `/api/sessions` | Lists created session logs | None | `{sessions: [...]}` |
 | **GET** | `/api/session/{session_id}` | Retrieves session cards | URL parameter | `{session_id, topic, difficulty, cards, created_at}` |
+
+Topics and titles are limited to 200 characters, notes to 200,000 characters, PDFs to 20 MB and decks to 3-10 cards; `difficulty` is `beginner`, `intermediate` or `advanced`. Failures return an HTTP error with a readable `detail` message, including `502` when the AI request fails. Without a working API key, decks contain placeholder cards and `offline_mode` is `true`.
+
+The server listens on `127.0.0.1` only and refuses requests from other websites.
 
 ---
 

@@ -4,9 +4,8 @@ Main FastAPI Backend - Gemini Version with Model Detection
 """
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import List, Optional
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
+from typing import Annotated, List, Literal, Optional
 import google.generativeai as genai
 import os
 from datetime import datetime
@@ -14,8 +13,21 @@ import json
 import uuid
 
 import bootstrap
+import web
 
 bootstrap.init()
+
+# Text models to use, best first. The "latest" aliases follow Google's current
+# release, so they keep working when a specific version is retired.
+PREFERRED_MODELS = [
+    'models/gemini-flash-latest',
+    'models/gemini-flash-lite-latest',
+    'models/gemini-pro-latest',
+]
+
+def pick_model(available_models):
+    """Return the best usable model, or None. Never guesses: many models can't write text."""
+    return next((m for m in PREFERRED_MODELS if m in available_models), None)
 
 # Check for API Key at startup
 api_key = os.environ.get("GOOGLE_API_KEY")
@@ -49,26 +61,9 @@ else:
                     available_models.append(model.name)
                     print(f"   ✓ {model.name}")
             
-            # Select the best available model
-            # Priority: gemini-2.0 > gemini-1.5-pro > gemini-1.5-flash > gemini-pro
-            MODEL_NAME = None
-            for preferred_model in [
-                'models/gemini-2.0-flash',
-                'models/gemini-1.5-pro',
-                'models/gemini-1.5-flash',
-                'models/gemini-pro',
-            ]:
-                if preferred_model in available_models:
-                    MODEL_NAME = preferred_model
-                    print(f"\n✅ Selected model: {MODEL_NAME}")
-                    break
-            
-            if not MODEL_NAME and available_models:
-                # Fallback to first available model
-                MODEL_NAME = available_models[0]
-                print(f"\n⚠️  Using available model: {MODEL_NAME}")
-            
+            MODEL_NAME = pick_model(available_models)
             if MODEL_NAME:
+                print(f"\n✅ Selected model: {MODEL_NAME}")
                 OFFLINE_MODE = False
             else:
                 print("\n❌ No compatible models found!")
@@ -77,12 +72,11 @@ else:
         
         except Exception as e:
             print(f"⚠️  Could not list models: {e}")
-            print("Trying fallback models...")
-            # Try common models
+            print("Trying the preferred model directly...")
             try:
-                test_model = genai.GenerativeModel('gemini-pro')
+                test_model = genai.GenerativeModel(PREFERRED_MODELS[0].replace('models/', ''))
                 test_model.generate_content("test")
-                MODEL_NAME = 'gemini-pro'
+                MODEL_NAME = PREFERRED_MODELS[0]
                 OFFLINE_MODE = False
                 print(f"✅ Using fallback model: {MODEL_NAME}")
             except:
@@ -97,38 +91,52 @@ else:
 
 app = FastAPI(title="Study Copilot API", version="1.0.0")
 
-# CORS middleware to allow frontend requests
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+web.setup(app)
 
 # ============= DATA MODELS =============
 
+MAX_PDF_BYTES = 20 * 1024 * 1024
+
+Difficulty = Literal["beginner", "intermediate", "advanced"]
+CardCount = Annotated[int, Field(ge=3, le=10)]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+LongText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200_000)]
+CardText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+class QuizOption(BaseModel):
+    option: CardText
+    text: CardText
+    correct: bool
+
 class StudyCard(BaseModel):
-    id: str
-    type: str
-    title: str
-    content: str
+    """A card as returned by the AI; IDs and timestamps are added afterwards"""
+    type: Literal["concept", "code", "quiz", "takeaway", "challenge"]
+    title: CardText
+    content: CardText
     code_example: Optional[str] = None
-    quiz_options: Optional[List[dict]] = None
-    timestamp: str
+    quiz_options: Optional[List[QuizOption]] = None
+
+    @model_validator(mode="after")
+    def check_quiz(self):
+        if self.type == "quiz":
+            options = self.quiz_options or []
+            letters = {o.option for o in options}
+            if len(options) < 2 or len(letters) != len(options) or sum(o.correct for o in options) != 1:
+                raise ValueError("a quiz needs distinct options and exactly one correct answer")
+        return self
 
 class GenerateCardsRequest(BaseModel):
-    topic: str
-    difficulty: str = "beginner"
-    num_cards: int = 5
+    topic: ShortText
+    difficulty: Difficulty = "beginner"
+    num_cards: CardCount = 5
 
 class QuizAnswerRequest(BaseModel):
     card_id: str
     selected_answer: str
 
 class UploadNotesRequest(BaseModel):
-    text_content: str
-    title: str
+    text_content: LongText
+    title: ShortText
 
 # ============= IN-MEMORY STORAGE =============
 
@@ -170,6 +178,43 @@ def find_card(card_id: str) -> dict:
             if card['id'] == card_id:
                 return card
     raise HTTPException(status_code=404, detail="Card not found")
+
+def parse_cards(response_text: str) -> List[dict]:
+    """Extract the JSON array from an AI response, keeping only valid cards"""
+    start, end = response_text.find("["), response_text.rfind("]")
+    raw_cards = json.loads(response_text[start:end + 1])
+    
+    cards = []
+    for raw in raw_cards:
+        try:
+            cards.append(StudyCard.model_validate(raw).model_dump(exclude_none=True))
+        except ValidationError as e:
+            print(f"⚠️  Skipping invalid card: {e}")
+    if not cards:
+        raise ValueError("no valid cards in the response")
+    return cards
+
+def ask_gemini(prompt: str) -> List[dict]:
+    """Send a prompt to Gemini and return validated cards, or raise a 502"""
+    try:
+        print(f"🤖 Generating cards with {MODEL_NAME}...")
+        model = genai.GenerativeModel(MODEL_NAME.replace('models/', ''))
+        response_text = model.generate_content(prompt).text
+    except Exception as e:
+        print(f"❌ Gemini request failed: {e}")
+        raise HTTPException(
+            status_code=502,
+            detail="The AI request failed. Check your API key, quota and connection (details are in the server log)."
+        )
+    
+    try:
+        cards = parse_cards(response_text)
+    except (ValueError, TypeError) as e:
+        print(f"❌ Could not read the AI response: {e}")
+        raise HTTPException(status_code=502, detail="The AI returned cards in an unusable format. Please try again.")
+    
+    print(f"✅ Generated {len(cards)} cards")
+    return add_card_metadata(cards)
 
 def generate_cards_with_ai(topic: str, difficulty: str, num_cards: int) -> List[dict]:
     """
@@ -227,38 +272,10 @@ Return ONLY a JSON array with this exact structure (NO markdown, NO code blocks)
 
 Make it engaging, practical, and easy to understand. Use real examples. Return ONLY valid JSON."""
 
-    try:
-        print(f"🤖 Generating {num_cards} cards for '{topic}' ({difficulty})...")
-        print(f"   Using model: {MODEL_NAME}")
-        
-        # Use the detected model - remove 'models/' prefix if present
-        model_name = MODEL_NAME.replace('models/', '')
-        model = genai.GenerativeModel(model_name)
-        response = model.generate_content(prompt)
-        response_text = response.text
-        
-        print(f"✅ Received response from Gemini (length: {len(response_text)} chars)")
-        
-        # Clean up the response (remove markdown code blocks if present)
-        if "```json" in response_text:
-            response_text = response_text.split("```json")[1].split("```")[0]
-        elif "```" in response_text:
-            response_text = response_text.split("```")[1].split("```")[0]
-        
-        cards = json.loads(response_text.strip())
-        
-        add_card_metadata(cards)
-        
-        print(f"✅ Successfully generated {len(cards)} cards")
-        return cards
-    
-    except Exception as e:
-        print(f"❌ Error generating cards: {e}")
-        print("   Returning fallback cards instead")
-        return get_fallback_cards(topic)
+    return ask_gemini(prompt)
 
 def get_fallback_cards(topic: str) -> List[dict]:
-    """Fallback cards if AI generation fails or offline mode"""
+    """Placeholder cards for offline mode (no working API key)"""
     return add_card_metadata([
         {
             "type": "concept",
@@ -296,20 +313,19 @@ def get_fallback_cards(topic: str) -> List[dict]:
 
 def process_pdf_text(file_content: bytes) -> str:
     """Extract text from PDF (using PyPDF2)"""
+    import PyPDF2
+    import io
+    
     try:
-        import PyPDF2
-        import io
-        
-        pdf_file = io.BytesIO(file_content)
-        pdf_reader = PyPDF2.PdfReader(pdf_file)
-        
-        text = ""
-        for page in pdf_reader.pages:
-            text += page.extract_text()
-        
-        return text
+        pdf_reader = PyPDF2.PdfReader(io.BytesIO(file_content))
+        text = "".join(page.extract_text() for page in pdf_reader.pages)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error processing PDF: {str(e)}")
+        print(f"❌ Could not read PDF: {e}")
+        raise HTTPException(status_code=400, detail="This PDF could not be read. It may be damaged or password-protected.")
+    
+    if not text.strip():
+        raise HTTPException(status_code=422, detail="No text found in this PDF. Scanned or image-only PDFs are not supported.")
+    return text
 
 def generate_cards_from_notes(notes_text: str, title: str, difficulty: str, num_cards: int) -> List[dict]:
     """Generate study cards from user's notes using Gemini"""
@@ -343,29 +359,7 @@ Return ONLY valid JSON (NO markdown formatting), matching this structure:
   {{"type": "challenge", "title": "...", "content": "..."}}
 ]"""
 
-    try:
-        print(f"🤖 Generating cards from notes: {title}...")
-        model_name = MODEL_NAME.replace('models/', '')
-        model = genai.GenerativeModel(model_name)
-        response = model.generate_content(prompt)
-        response_text = response.text
-        
-        # Clean up response
-        if "```json" in response_text:
-            response_text = response_text.split("```json")[1].split("```")[0]
-        elif "```" in response_text:
-            response_text = response_text.split("```")[1].split("```")[0]
-        
-        cards = json.loads(response_text.strip())
-        
-        add_card_metadata(cards)
-        
-        print(f"✅ Generated {len(cards)} cards from notes")
-        return cards
-    
-    except Exception as e:
-        print(f"❌ Error: {e}")
-        return get_fallback_cards(title)
+    return ask_gemini(prompt)
 
 # ============= API ENDPOINTS =============
 
@@ -389,91 +383,70 @@ async def generate_cards(request: GenerateCardsRequest):
     """
     Generate study cards for a topic using Gemini
     """
-    try:
-        cards = generate_cards_with_ai(
-            topic=request.topic,
-            difficulty=request.difficulty,
-            num_cards=request.num_cards
-        )
-        
-        # Save to session
-        session_id = save_session("session", request.topic, request.difficulty, cards)
-        
-        return {
-            "success": True,
-            "session_id": session_id,
-            "cards": cards,
-            "total_cards": len(cards),
-            "offline_mode": OFFLINE_MODE,
-            "message": "⚠️ Offline mode - using fallback cards" if OFFLINE_MODE else "✅ Generated by Gemini AI"
-        }
+    cards = generate_cards_with_ai(
+        topic=request.topic,
+        difficulty=request.difficulty,
+        num_cards=request.num_cards
+    )
+    session_id = save_session("session", request.topic, request.difficulty, cards)
     
-    except Exception as e:
-        print(f"Error in /api/generate-cards: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    return {
+        "success": True,
+        "session_id": session_id,
+        "cards": cards,
+        "total_cards": len(cards),
+        "offline_mode": OFFLINE_MODE,
+        "message": "⚠️ Offline mode - using placeholder cards" if OFFLINE_MODE else "✅ Generated by Gemini AI"
+    }
 
 @app.post("/api/upload-pdf")
 async def upload_pdf(
     file: UploadFile = File(...),
-    difficulty: str = Form("beginner"),
-    num_cards: int = Form(5)
+    difficulty: Annotated[Difficulty, Form()] = "beginner",
+    num_cards: Annotated[CardCount, Form()] = 5
 ):
     """
     Upload a PDF and generate study cards from it
     """
-    if not file.filename.endswith('.pdf'):
+    if not file.filename.lower().endswith('.pdf'):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
     
-    try:
-        print(f"📄 Processing PDF: {file.filename}")
-        # Read PDF content
-        content = await file.read()
-        text = process_pdf_text(content)
-        print(f"✅ Extracted {len(text)} characters from PDF")
-        
-        # Generate cards from extracted text
-        cards = generate_cards_from_notes(text, file.filename, difficulty, num_cards)
-        
-        # Save session
-        session_id = save_session("pdf_session", file.filename, difficulty, cards)
-        
-        return {
-            "success": True,
-            "session_id": session_id,
-            "cards": cards,
-            "source_file": file.filename,
-            "offline_mode": OFFLINE_MODE
-        }
+    content = await file.read(MAX_PDF_BYTES + 1)
+    if len(content) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="PDF is too large (20 MB maximum)")
     
-    except Exception as e:
-        print(f"Error in /api/upload-pdf: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    text = process_pdf_text(content)
+    print(f"✅ Extracted {len(text)} characters from PDF")
+    
+    cards = generate_cards_from_notes(text, file.filename, difficulty, num_cards)
+    session_id = save_session("pdf_session", file.filename, difficulty, cards)
+    
+    return {
+        "success": True,
+        "session_id": session_id,
+        "cards": cards,
+        "source_file": file.filename,
+        "offline_mode": OFFLINE_MODE
+    }
 
 @app.post("/api/upload-notes")
 async def upload_notes(
     request: UploadNotesRequest,
-    difficulty: str = "beginner",
-    num_cards: int = 5
+    difficulty: Difficulty = "beginner",
+    num_cards: CardCount = 5
 ):
     """
     Generate cards from pasted text notes
     """
-    try:
-        print(f"📝 Processing notes: {request.title}")
-        cards = generate_cards_from_notes(request.text_content, request.title, difficulty, num_cards)
-        
-        session_id = save_session("notes_session", request.title, difficulty, cards)
-        
-        return {
-            "success": True,
-            "session_id": session_id,
-            "cards": cards,
-            "offline_mode": OFFLINE_MODE
-        }
+    cards = generate_cards_from_notes(request.text_content, request.title, difficulty, num_cards)
+    session_id = save_session("notes_session", request.title, difficulty, cards)
     
-    except Exception as e:
-        print(f"Error in /api/upload-notes: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    return {
+        "success": True,
+        "session_id": session_id,
+        "cards": cards,
+        "offline_mode": OFFLINE_MODE
+    }
 
 @app.post("/api/check-answer")
 async def check_answer(request: QuizAnswerRequest):
@@ -587,8 +560,8 @@ if __name__ == "__main__":
     print(f"Mode: {'🔴 OFFLINE SANDBOX' if OFFLINE_MODE else '🟢 CONNECTED TO GEMINI'}")
     if MODEL_NAME:
         print(f"Model: {MODEL_NAME}")
-    print(f"Server: http://localhost:8000")
+    print("Open the app: http://localhost:8000/app")
     print(f"API Docs: http://localhost:8000/docs")
     print("="*70 + "\n")
     
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host=web.HOST, port=8000)

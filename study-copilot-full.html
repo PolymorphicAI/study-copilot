@@ -1225,7 +1225,10 @@
 
   <script>
     // Global Constants
-    const API_BASE = "http://localhost:8000/api";
+    // The backend serves this page at /app. Opened as a file, it can only run offline demos.
+    const OPENED_AS_FILE = window.location.protocol === 'file:';
+    const APP_URL = "http://localhost:8000/app";
+    const API_BASE = "/api";
     
     // Application States
     let activeTab = 'topic';
@@ -1252,6 +1255,7 @@
 
     // Initialize application on load
     window.addEventListener('DOMContentLoaded', () => {
+      if (OPENED_AS_FILE) switchToServedPage();
       checkBackendConnection();
       initDragAndDrop();
       setupKeyboardListeners();
@@ -1260,12 +1264,23 @@
       setInterval(checkBackendConnection, 10000);
     });
 
+    // Opened as a file: move to the backend's copy of the page if it is running
+    async function switchToServedPage() {
+      try {
+        await fetch(APP_URL, { mode: 'no-cors' });
+        window.location.replace(APP_URL);
+      } catch (err) {
+        // Backend not running: stay here in offline demo mode
+      }
+    }
+
     // Check API availability
     async function checkBackendConnection() {
       const dot = document.getElementById('status-dot');
       const text = document.getElementById('status-text');
       try {
-        const res = await fetch("http://localhost:8000/", { method: 'GET' });
+        if (OPENED_AS_FILE) throw new Error();
+        const res = await fetch("/", { method: 'GET' });
         if (res.ok) {
           const info = await res.json();
           isServerOnline = true;
@@ -1391,6 +1406,11 @@
         return;
       }
 
+      if (numCards < 3 || numCards > 10) {
+        showToast("Choose between 3 and 10 cards.", true);
+        return;
+      }
+
       startQuoteLoader();
       document.getElementById('submit-btn').disabled = true;
 
@@ -1448,7 +1468,7 @@
 
       try {
         const response = await fetchPromise;
-        if (!response.ok) throw new Error("HTTP connection error");
+        if (!response.ok) throw new Error(await readErrorMessage(response));
         
         const data = await response.json();
         
@@ -1456,16 +1476,15 @@
         currentSessionId = data.session_id;
         currentCardIndex = 0;
         
-        // Success toasts
+        renderStudySession();
+        
         if (data.success) {
-          showToast("AI cards successfully generated!");
+          showDeckToast(data, "AI cards successfully generated!");
         } else {
           showToast("Serving local learning sandbox cards.");
         }
-        
-        renderStudySession();
       } catch (err) {
-        showToast("Error generating study platform. Check API setup.", true);
+        showToast(describeError(err), true);
         console.error(err);
       } finally {
         stopQuoteLoader();
@@ -1543,12 +1562,12 @@
         if (card.type === 'challenge') typeIcon = '🚀';
 
         let innerContent = `
-          <div class="learning-card" data-type="${card.type}" id="card-inner-${card.id}">
+          <div class="learning-card" data-type="${escapeHTML(card.type)}" id="card-inner-${card.id}">
             <div class="card-header">
               <div class="card-badge">${typeIcon}</div>
-              <div class="card-title">${card.title}</div>
+              <div class="card-title">${escapeHTML(card.title)}</div>
             </div>
-            <div class="card-body">${card.content}</div>
+            <div class="card-body">${escapeHTML(card.content)}</div>
         `;
 
         // Render type specific views
@@ -1601,7 +1620,7 @@
         dotWrapper.id = `dot-wrap-${index}`;
         dotWrapper.innerHTML = `
           <div class="indicator-dot" onclick="scrollToCardIndex(${index})"></div>
-          <div class="dot-tooltip">${typeIcon} ${card.title}</div>
+          <div class="dot-tooltip">${typeIcon} ${escapeHTML(card.title)}</div>
         `;
         dotsContainer.appendChild(dotWrapper);
       });
@@ -1901,8 +1920,8 @@
               };
               item.innerHTML = `
                 <div>
-                  <div class="list-item-title">${originalCard.title}</div>
-                  <div class="list-item-sub">${originalCard.type.toUpperCase()}</div>
+                  <div class="list-item-title">${escapeHTML(originalCard.title)}</div>
+                  <div class="list-item-sub">${escapeHTML(originalCard.type.toUpperCase())}</div>
                 </div>
                 <div class="list-item-badge">Saved</div>
               `;
@@ -1947,8 +1966,8 @@
             };
             item.innerHTML = `
               <div>
-                <div class="list-item-title">${card.title}</div>
-                <div class="list-item-sub">${card.type.toUpperCase()}</div>
+                <div class="list-item-title">${escapeHTML(card.title)}</div>
+                <div class="list-item-sub">${escapeHTML(card.type.toUpperCase())}</div>
               </div>
               <div class="list-item-badge">Go</div>
             `;
@@ -1970,8 +1989,8 @@
             item.onclick = () => loadSessionFromHistory(sess.session_id);
             item.innerHTML = `
               <div>
-                <div class="list-item-title">${sess.topic}</div>
-                <div class="list-item-sub">${sess.difficulty.toUpperCase()} • ${sess.num_cards} Cards</div>
+                <div class="list-item-title">${escapeHTML(sess.topic)}</div>
+                <div class="list-item-sub">${escapeHTML(sess.difficulty.toUpperCase())} • ${sess.num_cards} Cards</div>
               </div>
               <div class="list-item-badge">Load</div>
             `;
@@ -2062,7 +2081,7 @@
           })
         });
         
-        if (!response.ok) throw new Error();
+        if (!response.ok) throw new Error(await readErrorMessage(response));
         
         const data = await response.json();
         studyCardsList = data.cards;
@@ -2070,9 +2089,9 @@
         currentCardIndex = 0;
         
         renderStudySession();
-        showToast("Notes parsed successfully by AI!");
+        showDeckToast(data, "Notes parsed successfully by AI!");
       } catch (err) {
-        showToast("Failed to process notes.", true);
+        showToast(describeError(err), true);
       } finally {
         stopQuoteLoader();
       }
@@ -2110,7 +2129,7 @@
           body: formData
         });
         
-        if (!response.ok) throw new Error();
+        if (!response.ok) throw new Error(await readErrorMessage(response));
         
         const data = await response.json();
         studyCardsList = data.cards;
@@ -2118,15 +2137,39 @@
         currentCardIndex = 0;
         
         renderStudySession();
-        showToast("PDF processed successfully by AI!");
+        showDeckToast(data, "PDF processed successfully by AI!");
       } catch (err) {
-        showToast("Failed to upload PDF file.", true);
+        showToast(describeError(err), true);
       } finally {
         stopQuoteLoader();
       }
     }
 
     // Utility Helpers
+
+    // Turn an API error response into a readable message
+    async function readErrorMessage(response) {
+      const body = await response.json().catch(() => ({}));
+      if (Array.isArray(body.detail)) {
+        return body.detail.map(d => `${d.loc[d.loc.length - 1]}: ${d.msg}`).join("; ");
+      }
+      return body.detail || `The server returned an error (${response.status}).`;
+    }
+
+    // fetch() reports network failures as a TypeError
+    function describeError(err) {
+      return err instanceof TypeError ? "Could not reach the backend. Is it still running?" : err.message;
+    }
+
+    // Announce a new deck, making it clear when the cards are only placeholders
+    function showDeckToast(data, successMessage) {
+      if (data.offline_mode) {
+        showToast("No working AI key: these are placeholder cards, not real content.", true);
+      } else {
+        showToast(successMessage);
+      }
+    }
+
     function showToast(message, isError = false) {
       const toast = document.getElementById('toast-notif');
       const text = document.getElementById('toast-text');
@@ -2157,7 +2200,7 @@
     }
 
     function escapeHTML(str) {
-      return str.replace(/[&<>'"]/g, 
+      return String(str).replace(/[&<>'"]/g, 
         tag => ({
           '&': '&amp;',
           '<': '&lt;',
