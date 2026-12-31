@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Study Copilot - AI-Powered Vertical Learning</title>
+  <!-- Import Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- Offline / Connection Status indicator -->
+  <div class="api-status-indicator">
+    <div id="status-dot" class="status-dot online"></div>
+    <span id="status-text">Connecting...</span>
+  </div>
+
+  <!-- Splash Screen / Topics Configuration -->
+  <div id="splash-screen" class="screen">
+    <div class="config-card">
+      <div class="logo-container">
+        <div class="logo-badge">
+          <svg style="width: 12px; height: 12px; fill: currentColor;" viewBox="0 0 24 24"><path d="M12 2L2 22h20L12 2zm0 3.99L19.53 19H4.47L12 5.99zM13 16h-2v2h2v-2zm0-6h-2v4h2v-4z"/></svg>
+          Gemini AI Copilot
+        </div>
+        <h1 class="logo-title">Study Copilot</h1>
+        <p class="logo-tagline">TikTok-style interactive learning micro-cards powered by AI</p>
+      </div>
+
+      <!-- Content Tabs -->
+      <div class="tab-nav">
+        <button type="button" class="tab-btn active" onclick="switchTab('topic')">
+          📚 Generate Topic
+        </button>
+        <button type="button" class="tab-btn" onclick="switchTab('pdf')">
+          📄 Upload PDF
+        </button>
+        <button type="button" class="tab-btn" onclick="switchTab('notes')">
+          ✍️ Paste Notes
+        </button>
+      </div>
+
+      <!-- Tab Content: Generate Topic -->
+      <div id="tab-topic" class="tab-content active">
+        <div class="form-group">
+          <label for="topic-input">What topic do you want to master today?</label>
+          <input type="text" id="topic-input" class="form-control" placeholder="e.g. Asynchronous Python, Quantum Entanglement, Docker Basics">
+        </div>
+      </div>
+
+      <!-- Tab Content: Upload PDF -->
+      <div id="tab-pdf" class="tab-content">
+        <div class="form-group">
+          <label>Select a PDF study guide or textbook chapter</label>
+          <div class="file-dropzone" onclick="document.getElementById('pdf-file-input').click()" id="pdf-dropzone">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <p>Drag & drop your PDF file here, or <strong>browse files</strong></p>
+            <input type="file" id="pdf-file-input" accept=".pdf" onchange="handleFileSelect(event)">
+            <div id="pdf-file-name" class="file-name-display"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab Content: Paste Notes -->
+      <div id="tab-notes" class="tab-content">
+        <div class="form-group">
+          <label for="notes-title">Document Title</label>
+          <input type="text" id="notes-title" class="form-control" placeholder="e.g. History Lecture 4, My Coding Cheatsheet" style="margin-bottom:12px;">
+          
+          <label for="notes-input">Paste raw text notes or articles</label>
+          <textarea id="notes-input" class="form-control" placeholder="Type or paste educational content..."></textarea>
+        </div>
+      </div>
+
+      <!-- Shared Configuration Panel -->
+      <div class="form-group" style="text-align: left;">
+        <label>Select Difficulty Level</label>
+        <div class="difficulty-grid">
+          <div class="diff-option" data-val="beginner" onclick="selectDifficulty('beginner')">Beginner</div>
+          <div class="diff-option active" data-val="intermediate" onclick="selectDifficulty('intermediate')">Intermediate</div>
+          <div class="diff-option" data-val="advanced" onclick="selectDifficulty('advanced')">Advanced</div>
+        </div>
+      </div>
+
+      <div class="form-group" style="text-align: left;">
+        <label for="num-cards-input">Number of Cards (3 - 10)</label>
+        <input type="number" id="num-cards-input" class="form-control" min="3" max="10" value="5">
+      </div>
+
+      <button type="button" class="btn-submit" onclick="submitConfiguration()" id="submit-btn">
+        <span>Start Learning</span>
+        <svg style="width: 18px; height: 18px; fill: currentColor;" viewBox="0 0 24 24"><path d="M5 13h11.86l-5.43 5.43 1.42 1.42L21 12l-8.15-8.15-1.42 1.42L16.86 11H5v2z"/></svg>
+      </button>
+
+      <button type="button" class="tab-btn" style="width:100%; margin-top:12px;" onclick="openDrawerModal('stats')">
+        📊 Progress, saved cards & past sessions
+      </button>
+
+      <!-- Loader Display -->
+      <div class="loader-container" id="generator-loader">
+        <div class="spinner"></div>
+        <p style="font-weight:600; margin-bottom: 6px;">Gemini is writing cards...</p>
+        <div class="loader-quote" id="loader-quote">"Intellect is not a static state. It's a muscle that grows with challenges."</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Viewport Application -->
+  <div id="main-app" class="screen hidden">
+    <!-- Left dots indicating progress -->
+    <div class="left-indicator" id="dots-container">
+      <!-- Generated dynamically -->
+    </div>
+
+    <!-- Right floating action utilities -->
+    <div class="right-controls">
+      <button class="action-btn" onclick="toggleBookmarkCurrent()" id="bookmark-btn" title="Bookmark card">
+        <svg viewBox="0 0 24 24"><path d="M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2zm0 15l-5-2.18L7 18V5h10v13z"/></svg>
+      </button>
+      <button class="action-btn" onclick="openDrawerModal('stats')" title="View Stats / Sessions">
+        <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zM7 10h2v7H7zm4-3h2v10h-2zm4 6h2v4h-2z"/></svg>
+      </button>
+      <button class="action-btn" onclick="openUploadOverlay('pdf')" title="Upload New PDF">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      </button>
+      <button class="action-btn" onclick="openUploadOverlay('notes')" title="Paste New Notes">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+      </button>
+      <button class="action-btn" onclick="resetToSplash()" title="New Topic / Home">
+        <svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+      </button>
+    </div>
+
+    <!-- Vertical scroll layout with snap indicators -->
+    <div class="cards-viewport" id="cards-viewport">
+      <!-- Generated dynamically -->
+    </div>
+  </div>
+
+  <!-- Sliding drawer for stats, bookmarks, and past sessions -->
+  <div class="drawer-modal" id="stats-drawer">
+    <div class="drawer-header">
+      <div class="drawer-title">
+        <svg style="width:24px; height:24px; fill:var(--primary)" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+        Study Progress & Analytics
+      </div>
+      <button class="drawer-close" onclick="closeDrawerModal('stats')">
+        <svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <!-- Stats summary cards -->
+      <div class="stats-summary">
+        <div class="stat-box">
+          <div class="stat-num streak-val" id="stats-streak">0</div>
+          <div class="stat-label">Streak Days</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-num accuracy-val" id="stats-accuracy">0%</div>
+          <div class="stat-label">Quiz Accuracy</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-num viewed-val" id="stats-viewed">0</div>
+          <div class="stat-label">Cards Read</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-num correct-val" id="stats-quizzes">0/0</div>
+          <div class="stat-label">Quizzes Solve</div>
+        </div>
+      </div>
+
+      <!-- Bookmarked list -->
+      <div class="drawer-section-title">
+        <svg style="width: 18px; height:18px; fill:currentColor;" viewBox="0 0 24 24"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
+        Saved Study Cards
+      </div>
+      <div class="bookmarks-list" id="drawer-bookmarks">
+        <div class="empty-state">No saved cards yet. Click the bookmark button during study!</div>
+      </div>
+
+      <!-- Past sessions history list -->
+      <div class="drawer-section-title">
+        <svg style="width: 18px; height: 18px; fill: currentColor;" viewBox="0 0 24 24"><path d="M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8h-2z"/></svg>
+        Session History
+      </div>
+      <div class="session-list" id="drawer-sessions">
+        <div class="empty-state">No past sessions found. Create one to begin.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Quick Overlay for Floating Note Upload -->
+  <div class="popup-overlay" id="overlay-notes">
+    <div class="popup-box">
+      <div class="drawer-header" style="margin-bottom:15px; padding-bottom: 8px;">
+        <h3 class="drawer-title">🚀 Fast Generate Notes</h3>
+        <button class="drawer-close" onclick="closeUploadOverlay('notes')">
+          <svg viewBox="0 0 24 24" style="width:20px; height:20px;"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/></svg>
+        </button>
+      </div>
+      <div class="form-group">
+        <label for="floating-notes-title">Topic Title</label>
+        <input type="text" id="floating-notes-title" class="form-control" placeholder="e.g. My Quick Summary">
+      </div>
+      <div class="form-group">
+        <label for="floating-notes-input">Paste educational contents</label>
+        <textarea id="floating-notes-input" class="form-control" placeholder="Write or paste study text..."></textarea>
+      </div>
+      <button class="btn-submit" onclick="submitFloatingNotes()">Generate Cards</button>
+    </div>
+  </div>
+
+  <!-- Interactive Quick Overlay for Floating PDF Upload -->
+  <div class="popup-overlay" id="overlay-pdf">
+    <div class="popup-box">
+      <div class="drawer-header" style="margin-bottom:15px; padding-bottom: 8px;">
+        <h3 class="drawer-title">📂 Fast Upload PDF</h3>
+        <button class="drawer-close" onclick="closeUploadOverlay('pdf')">
+          <svg viewBox="0 0 24 24" style="width:20px; height:20px;"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/></svg>
+        </button>
+      </div>
+      <div class="form-group">
+        <label>Upload PDF Document</label>
+        <div class="file-dropzone" onclick="document.getElementById('floating-pdf-file-input').click()" id="floating-pdf-dropzone">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <p>Click to select PDF file</p>
+          <input type="file" id="floating-pdf-file-input" accept=".pdf" onchange="handleFloatingFileSelect(event)">
+          <div id="floating-pdf-file-name" class="file-name-display"></div>
+        </div>
+      </div>
+      <button class="btn-submit" onclick="submitFloatingPDF()">Upload & Study</button>
+    </div>
+  </div>
+
+  <!-- Toast Element -->
+  <div class="toast" id="toast-notif">
+    <span id="toast-text">Message</span>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

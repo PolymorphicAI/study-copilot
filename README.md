@@ -11,7 +11,7 @@ Below is a high-level representation of how the HTML5/Vanilla JS frontend intera
 ```
        +---------------------------------------------+
        |               User Browser                  |
-       |  (study-copilot-full.html / HTML/CSS/JS)   |
+       |        (frontend/: HTML, CSS, JS)           |
        +----------------------+----------------------+
                               |
               HTTP API Call   |   JSON Response
@@ -39,7 +39,7 @@ Below is a high-level representation of how the HTML5/Vanilla JS frontend intera
 - **TikTok-Style Vertical Flow**: Swipe or scroll vertically through bite-sized learning cards that snap cleanly to the viewport.
 - **Micro-Learning Segment Types**:
   - 📚 **Concept (Concept Card)**: Crystal-clear, focused explanations of core terms.
-  - 💻 **Code (Code Card)**: Live code blocks highlighting practical syntax applications with a built-in copy utility.
+  - 💻 **Code (Code Card)**: Code blocks highlighting practical syntax applications with a built-in copy utility.
   - 🎯 **Quiz (Quiz Card)**: Dynamic multiple-choice questions validated by the backend. Correct answers trigger an animated countdown to auto-scroll you forward.
   - 💡 **Takeaway (Takeaway Card)**: Condensed summaries of essential concepts.
   - 🚀 **Challenge (Challenge Card)**: Real-world practice problems with starter snippets to test your comprehension.
@@ -47,7 +47,7 @@ Below is a high-level representation of how the HTML5/Vanilla JS frontend intera
   - **Topic Generator**: Query the AI directly with a search prompt.
   - **PDF Text Extractor**: Upload standard PDF chapters to extract core segments.
   - **Notes Analyzer**: Paste raw class summaries or articles.
-- **Gamified Statistics Drawer**: Tracks your daily learning streak, cards viewed, quiz completion counts, accuracy rates, and holds your bookmarked study decks.
+- **Gamified Statistics Drawer**: Tracks your daily learning streak, cards viewed, quiz completion counts, accuracy rates, and holds your bookmarked cards and past sessions.
 - **Keyboard Navigation**: Speed-study with Arrow Up / Down keys for swiping and keys `1`, `2`, `3`, `4` to pick quiz answers.
 - **Offline Sandbox Fallback**: If the backend server is down, the frontend automatically falls back to offline emulation mode so you can preview the platform.
 
@@ -69,7 +69,24 @@ Below is a high-level representation of how the HTML5/Vanilla JS frontend intera
   - `python-multipart` for forms processing.
   - `pydantic` for data validation schemas.
   - `python-dotenv` for config management.
-  - `uvicorn` as the ASGI production web server.
+  - `uvicorn` as the web server.
+  - Python's built-in `sqlite3` for storage.
+
+---
+
+## 📁 Project Layout
+
+| Path | Purpose |
+| :--- | :--- |
+| `frontend/index.html` | Page markup |
+| `frontend/styles.css` | All styling |
+| `frontend/app.js` | Page behavior and API calls |
+| `backend/main.py` | API endpoints, validation and prompts |
+| `backend/ai.py` | Gemini connection and model choice |
+| `backend/storage.py` | SQLite storage and streaks |
+| `backend/web.py` | Serves the page and blocks other websites |
+| `backend/bootstrap.py` | Loads `backend/.env` and sets up console output |
+| `backend/tests/` | API tests |
 
 ---
 
@@ -80,7 +97,7 @@ Detailed specifications for endpoints exposed at `http://localhost:8000/api/`:
 | Method | Endpoint | Description | Payload Schema | Response Schema |
 | :--- | :--- | :--- | :--- | :--- |
 | **GET** | `/app` | The web page itself (outside `/api/`) | None | HTML |
-| **GET** | `/` | API Health & AI Status | None | `{status, app, ai_provider, mode}` |
+| **GET** | `/` | API Health & AI Status | None | `{status, app, version, ai_provider, mode, model, offline_mode, message}` |
 | **POST** | `/api/generate-cards` | Generates study deck | `{topic, difficulty, num_cards}` | `{success, session_id, cards, total_cards}` |
 | **POST** | `/api/upload-pdf` | Generates cards from PDF | Form data (`file`, `difficulty`, `num_cards`) | `{success, session_id, cards, source_file, truncated}` |
 | **POST** | `/api/upload-notes` | Generates cards from notes | `{text_content, title}`, plus `difficulty` and `num_cards` query parameters | `{success, session_id, cards}` |
@@ -89,7 +106,7 @@ Detailed specifications for endpoints exposed at `http://localhost:8000/api/`:
 | **POST** | `/api/view/{card_id}` | Logs a card read event | URL parameter | `{success}` |
 | **GET** | `/api/progress` | Retrieves user metrics | None | `{cards_viewed, quizzes_attempted, quizzes_correct, accuracy, bookmarks, study_streak}` |
 | **GET** | `/api/sessions` | Lists past sessions, newest first | None | `{sessions: [...]}` |
-| **GET** | `/api/session/{session_id}` | Retrieves session cards | URL parameter | `{session_id, topic, difficulty, cards, created_at}` |
+| **GET** | `/api/session/{session_id}` | Retrieves session cards | URL parameter | `{session_id, topic, difficulty, cards, created_at, offline_mode}` |
 
 Topics and titles are limited to 200 characters, notes to 200,000 characters, PDFs to 20 MB and decks to 3-10 cards; `difficulty` is `beginner`, `intermediate` or `advanced`. Failures return an HTTP error with a readable `detail` message, including `502` when the AI request fails. Without a working API key, decks contain placeholder cards and `offline_mode` is `true`.
 
@@ -101,4 +118,4 @@ The server listens on `127.0.0.1` only and refuses requests from other websites.
 
 ## 🚀 Quick Start (Installation)
 
-Please refer to the detailed [SETUP_GUIDE.md](file:///c:/Users/Gideon/Desktop/workspace/Study%20Copilot/SETUP_GUIDE.md) to set up and run the application locally.
+Please refer to the detailed [SETUP_GUIDE.md](SETUP_GUIDE.md) to set up and run the application locally.

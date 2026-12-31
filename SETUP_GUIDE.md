@@ -55,7 +55,6 @@ pip install -r backend/requirements.txt
 3. Open `.env` in a text editor and add your Gemini API Key:
    ```env
    GOOGLE_API_KEY=AIzaSyYourActualKeyGoesHere
-   PORT=8000
    ```
 
 ---
@@ -79,7 +78,7 @@ You should see output indicating that the backend server is running:
 *Note: You can verify the API is running by opening `http://localhost:8000/docs` in your browser to view the interactive API swagger documentation.*
 
 ### 2. Open the Frontend Application
-1. Open `http://localhost:8000/app` in your browser. (Double-clicking `study-copilot-full.html` also works: it switches to that address if the server is running, and otherwise runs an offline demo.)
+1. Open `http://localhost:8000/app` in your browser. (Double-clicking `frontend/index.html` also works: it switches to that address if the server is running, and otherwise runs an offline demo.)
 2. Look at the top right of the page: you should see a green status dot with **"AI Online"** (or **"Sandbox Mode"** if running locally without a key).
 3. Type in a topic, choose a difficulty, and click **Start Learning**!
 
@@ -100,13 +99,14 @@ The tests need no API key and make no AI calls.
 ### 1. "Backend Offline" indicator in the browser
 - Check if your FastAPI terminal process crashed. If so, restart it with `python backend/main.py`.
 - Ensure the server is listening on port `8000` and that you opened the page at `http://localhost:8000/app`. The server only accepts connections from this computer.
+- If port `8000` is already in use, close the other program using it.
 - If you opened the HTML file directly before starting the server, reload the page.
 
 ### 2. "Sandbox Mode" and placeholder cards
-- This means your API key is missing or invalid. Check that the `.env` file exists in the `backend/` folder and contains `GOOGLE_API_KEY=AIzaSy...` (without spaces around the `=` sign).
+- This means your API key is missing or invalid. The terminal shows the reason when the server starts. Check that the `.env` file exists in the `backend/` folder and contains `GOOGLE_API_KEY=AIzaSy...` (without spaces around the `=` sign).
 - Restart the FastAPI server after changing the `.env` file for the new configuration to load.
 
-### 3. PDF Upload fails or crashes
+### 3. PDF upload fails
 - Ensure the file you are uploading is a valid, readable PDF. Scan/OCR-less image-only PDFs may not extract text successfully using `pypdf`.
 - Only the first 200,000 characters of a PDF (roughly 70-100 pages) are used; the app tells you when a document was cut.
 

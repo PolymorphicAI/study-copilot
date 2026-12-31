@@ -414,6 +414,13 @@ def test_page_is_served_and_other_sites_are_refused():
     page = client.get("/app")
     assert page.status_code == 200
     assert "<title>" in page.text
+    for name, content_type in (("styles.css", "text/css"), ("app.js", "text/javascript")):
+        assert f'"{name}"' in page.text
+        # Resolve the link the way a browser would.
+        asset = client.get(page.url.join(name))
+        assert asset.status_code == 200
+        assert asset.headers["content-type"].startswith(content_type)
+        assert asset.headers["cache-control"] == "no-cache"
 
     def bookmark(origin):
         return client.post("/api/bookmark/nope", headers={"Origin": origin}).status_code
