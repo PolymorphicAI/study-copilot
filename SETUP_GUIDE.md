@@ -55,6 +55,7 @@ pip install -r backend/requirements.txt
 3. Open `.env` in a text editor and add your Gemini API Key:
    ```env
    GOOGLE_API_KEY=AIzaSyYourActualKeyGoesHere
+   PORT=8000
    ```
 
 ---
@@ -99,7 +100,7 @@ The tests need no API key and make no AI calls.
 ### 1. "Backend Offline" indicator in the browser
 - Check if your FastAPI terminal process crashed. If so, restart it with `python backend/main.py`.
 - Ensure the server is listening on port `8000` and that you opened the page at `http://localhost:8000/app`. The server only accepts connections from this computer.
-- If port `8000` is already in use, close the other program using it.
+- If port `8000` is already in use, close the other program or set another `PORT` in `backend/.env` and open that port instead. (Double-clicking the HTML file only finds the server on port 8000.)
 - If you opened the HTML file directly before starting the server, reload the page.
 
 ### 2. "Sandbox Mode" and placeholder cards

@@ -119,3 +119,29 @@ The server listens on `127.0.0.1` only and refuses requests from other websites.
 ## 🚀 Quick Start (Installation)
 
 Please refer to the detailed [SETUP_GUIDE.md](SETUP_GUIDE.md) to set up and run the application locally.
+
+---
+
+## Stellar/Soroban Exploration Roadmap
+
+Study Copilot is exploring future Stellar ecosystem features such as:
+
+- Stellar wallet-based learner identity
+- Verifiable study achievements and badges
+- Soroban-based learning credential records
+- Study streak and achievement reward research
+- Portable learning progress and proof-of-study concepts
+
+---
+
+## Contributing
+
+We welcome contributors across frontend, backend, AI, documentation, testing, accessibility, and Stellar/Soroban research.
+
+Please check the Issues tab, comment before starting, and submit focused pull requests.
+
+---
+
+## License
+
+MIT

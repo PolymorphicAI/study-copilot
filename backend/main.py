@@ -428,12 +428,14 @@ async def get_session(session_id: str):
 if __name__ == "__main__":
     import uvicorn
     
+    port = int(os.environ.get("PORT") or 8000)
+    
     print("\n" + "="*70)
     print("🎓 Study Copilot Backend Starting...")
     print("="*70)
     print(f"Mode: {'🔴 OFFLINE SANDBOX' if OFFLINE_MODE else '🟢 CONNECTED TO GEMINI'}")
-    print("Open the app: http://localhost:8000/app")
-    print(f"API Docs: http://localhost:8000/docs")
+    print(f"Open the app: http://localhost:{port}/app")
+    print(f"API Docs: http://localhost:{port}/docs")
     print("="*70 + "\n")
     
-    uvicorn.run(app, host=web.HOST, port=8000)
+    uvicorn.run(app, host=web.HOST, port=port)

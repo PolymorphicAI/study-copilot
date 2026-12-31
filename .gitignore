@@ -146,3 +146,6 @@ Thumbs.db
 
 # Study Copilot data
 backend/study_copilot.db*
+
+# Local environment files
+.env.local
