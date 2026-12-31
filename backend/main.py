@@ -17,9 +17,11 @@ from pypdf import PdfReader
 
 import ai
 import bootstrap
+import storage
 import web
 
 bootstrap.init()
+storage.init()
 
 AI_CLIENT, AI_MODELS = ai.connect(os.environ.get("GOOGLE_API_KEY"))
 OFFLINE_MODE = AI_CLIENT is None
@@ -31,11 +33,12 @@ web.setup(app)
 # ============= DATA MODELS =============
 
 MAX_PDF_BYTES = 20 * 1024 * 1024
+MAX_SOURCE_CHARS = 200_000  # notes or PDF text sent to the AI
 
 Difficulty = Literal["beginner", "intermediate", "advanced"]
 CardCount = Annotated[int, Field(ge=3, le=10)]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-LongText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200_000)]
+LongText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_SOURCE_CHARS)]
 CardText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 class QuizOption(BaseModel):
@@ -73,17 +76,6 @@ class UploadNotesRequest(BaseModel):
     text_content: LongText
     title: ShortText
 
-# ============= IN-MEMORY STORAGE =============
-
-study_sessions = {}
-user_progress = {
-    "cards_viewed": set(),
-    "quizzes_correct": 0,
-    "quizzes_attempted": 0,
-    "bookmarks": [],
-    "study_streak": 0
-}
-
 # ============= HELPER FUNCTIONS =============
 
 def add_card_metadata(cards: List[dict]) -> List[dict]:
@@ -96,23 +88,15 @@ def add_card_metadata(cards: List[dict]) -> List[dict]:
 def save_session(prefix: str, topic: str, difficulty: str, cards: List[dict]) -> str:
     """Store a generated deck and return its session ID"""
     session_id = f"{prefix}_{uuid.uuid4().hex}"
-    study_sessions[session_id] = {
-        "session_id": session_id,
-        "topic": topic,
-        "difficulty": difficulty,
-        "cards": cards,
-        "created_at": datetime.now().isoformat(),
-        "offline_mode": OFFLINE_MODE
-    }
+    storage.save_session(session_id, topic, difficulty, cards, OFFLINE_MODE)
     return session_id
 
 def find_card(card_id: str) -> dict:
-    """Look up a card across all sessions, or raise a 404"""
-    for session in study_sessions.values():
-        for card in session['cards']:
-            if card['id'] == card_id:
-                return card
-    raise HTTPException(status_code=404, detail="Card not found")
+    """Look up a card, or raise a 404"""
+    card = storage.get_card(card_id)
+    if card is None:
+        raise HTTPException(status_code=404, detail="Card not found")
+    return card
 
 def parse_cards(response_text: str) -> List[dict]:
     """Extract the JSON array from an AI response, keeping only valid cards"""
@@ -267,7 +251,7 @@ async def generate_cards_from_notes(notes_text: str, title: str, difficulty: str
     
     prompt = f"""You are a study assistant. I have these notes titled "{title}":
 
-{notes_text[:3000]}  
+{notes_text}
 
 Generate exactly {num_cards} engaging study cards at {difficulty} level from this content. Mix different types:
 - Concept explanations for key ideas
@@ -350,7 +334,8 @@ async def upload_pdf(
     text = await run_in_threadpool(process_pdf_text, content)
     print(f"✅ Extracted {len(text)} characters from PDF")
     
-    cards = await generate_cards_from_notes(text, file.filename, difficulty, num_cards)
+    truncated = len(text) > MAX_SOURCE_CHARS
+    cards = await generate_cards_from_notes(text[:MAX_SOURCE_CHARS], file.filename, difficulty, num_cards)
     session_id = save_session("pdf_session", file.filename, difficulty, cards)
     
     return {
@@ -358,6 +343,7 @@ async def upload_pdf(
         "session_id": session_id,
         "cards": cards,
         "source_file": file.filename,
+        "truncated": truncated,
         "offline_mode": OFFLINE_MODE
     }
 
@@ -398,10 +384,7 @@ async def check_answer(request: QuizAnswerRequest):
     
     is_correct = correct_option['option'] == request.selected_answer
     
-    # Update progress
-    user_progress['quizzes_attempted'] += 1
-    if is_correct:
-        user_progress['quizzes_correct'] += 1
+    storage.record_answer(card['id'], is_correct)
     
     return {
         "correct": is_correct,
@@ -413,75 +396,34 @@ async def check_answer(request: QuizAnswerRequest):
 async def bookmark_card(card_id: str):
     """Toggle a card's bookmark"""
     find_card(card_id)
-    bookmarks = user_progress['bookmarks']
-    bookmarked = card_id not in bookmarks
-    if bookmarked:
-        bookmarks.append(card_id)
-    else:
-        bookmarks.remove(card_id)
     
-    return {
-        "success": True,
-        "bookmarked": bookmarked,
-        "total_bookmarks": len(bookmarks)
-    }
+    return {"success": True, "bookmarked": storage.toggle_bookmark(card_id)}
 
 @app.post("/api/view/{card_id}")
 async def view_card(card_id: str):
     """Record that a card was viewed (each card counts once)"""
     find_card(card_id)
-    user_progress['cards_viewed'].add(card_id)
+    storage.record_view(card_id)
     
-    return {
-        "success": True,
-        "cards_viewed": len(user_progress['cards_viewed'])
-    }
+    return {"success": True}
 
 @app.get("/api/progress")
 async def get_progress():
     """Get user's study progress"""
-    accuracy = 0
-    if user_progress['quizzes_attempted'] > 0:
-        accuracy = (user_progress['quizzes_correct'] / user_progress['quizzes_attempted']) * 100
-    
-    bookmarks = [find_card(card_id) for card_id in user_progress['bookmarks']]
-    
-    return {
-        "cards_viewed": len(user_progress['cards_viewed']),
-        "quizzes_attempted": user_progress['quizzes_attempted'],
-        "quizzes_correct": user_progress['quizzes_correct'],
-        "accuracy": round(accuracy, 1),
-        "study_streak": user_progress['study_streak'],
-        "bookmarks": [
-            {"id": card['id'], "title": card['title'], "type": card['type']}
-            for card in bookmarks
-        ]
-    }
+    return storage.get_progress()
 
 @app.get("/api/sessions")
 async def get_sessions():
-    """Get all study sessions"""
-    return {
-        "sessions": [
-            {
-                "session_id": sid,
-                "topic": session['topic'],
-                "difficulty": session['difficulty'],
-                "num_cards": len(session['cards']),
-                "created_at": session['created_at'],
-                "offline_mode": session.get('offline_mode', False)
-            }
-            for sid, session in study_sessions.items()
-        ]
-    }
+    """Get all study sessions, newest first"""
+    return {"sessions": storage.list_sessions()}
 
 @app.get("/api/session/{session_id}")
 async def get_session(session_id: str):
     """Get specific study session"""
-    if session_id not in study_sessions:
+    session = storage.get_session(session_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    
-    return study_sessions[session_id]
+    return session
 
 if __name__ == "__main__":
     import uvicorn

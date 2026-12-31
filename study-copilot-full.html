@@ -1082,6 +1082,10 @@
         <svg style="width: 18px; height: 18px; fill: currentColor;" viewBox="0 0 24 24"><path d="M5 13h11.86l-5.43 5.43 1.42 1.42L21 12l-8.15-8.15-1.42 1.42L16.86 11H5v2z"/></svg>
       </button>
 
+      <button type="button" class="tab-btn" style="width:100%; margin-top:12px;" onclick="openDrawerModal('stats')">
+        📊 Progress, saved cards & past sessions
+      </button>
+
       <!-- Loader Display -->
       <div class="loader-container" id="generator-loader">
         <div class="spinner"></div>
@@ -1138,7 +1142,7 @@
       <!-- Stats summary cards -->
       <div class="stats-summary">
         <div class="stat-box">
-          <div class="stat-num streak-val" id="stats-streak">1</div>
+          <div class="stat-num streak-val" id="stats-streak">0</div>
           <div class="stat-label">Streak Days</div>
         </div>
         <div class="stat-box">
@@ -1898,10 +1902,10 @@
 
       if (!isServerOnline) {
         // Render mock states from storage
-        streakEl.innerText = "1";
+        streakEl.innerText = "–";
         viewedEl.innerText = studyCardsList.length > 0 ? (currentCardIndex + 1) : "0";
-        accuracyEl.innerText = "100%";
-        quizRatioEl.innerText = "0/0";
+        accuracyEl.innerText = "–";
+        quizRatioEl.innerText = "–";
         
         // Bookmarks
         bookmarksList.innerHTML = '';
@@ -1961,7 +1965,7 @@
               if (cIdx !== -1) {
                 scrollToCardIndex(cIdx);
               } else {
-                showToast("Card belongs to another session. Load session first.");
+                loadSessionFromHistory(card.session_id, card.id);
               }
             };
             item.innerHTML = `
@@ -2004,8 +2008,8 @@
       }
     }
 
-    // Load Session from drawer history list
-    async function loadSessionFromHistory(sessionId) {
+    // Load a session from the drawer, optionally opening it at a specific card
+    async function loadSessionFromHistory(sessionId, cardId = null) {
       closeDrawerModal('stats');
       startQuoteLoader();
       try {
@@ -2018,6 +2022,8 @@
         currentCardIndex = 0;
         
         renderStudySession();
+        const cardIndex = data.cards.findIndex(c => c.id === cardId);
+        if (cardIndex > 0) scrollToCardIndex(cardIndex);
         showToast(`Loaded session: ${data.topic}`);
       } catch (err) {
         showToast("Failed to load past session.", true);
@@ -2165,6 +2171,8 @@
     function showDeckToast(data, successMessage) {
       if (data.offline_mode) {
         showToast("No working AI key: these are placeholder cards, not real content.", true);
+      } else if (data.truncated) {
+        showToast("This document is very long: only the first part was used.", true);
       } else {
         showToast(successMessage);
       }

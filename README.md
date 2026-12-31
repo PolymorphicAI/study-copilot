@@ -23,7 +23,7 @@ Below is a high-level representation of how the HTML5/Vanilla JS frontend intera
        +-------+--------------+---------------+------+
                |              |               |
                |              |               | PDF Text
-        In-memory Data        | Pydantic      | Extraction
+        SQLite File           | Pydantic      | Extraction
          (Session/Stats)      | Validation    | (pypdf)
                               v               v
                    +----------+---------------+------+
@@ -82,16 +82,18 @@ Detailed specifications for endpoints exposed at `http://localhost:8000/api/`:
 | **GET** | `/app` | The web page itself (outside `/api/`) | None | HTML |
 | **GET** | `/` | API Health & AI Status | None | `{status, app, ai_provider, mode}` |
 | **POST** | `/api/generate-cards` | Generates study deck | `{topic, difficulty, num_cards}` | `{success, session_id, cards, total_cards}` |
-| **POST** | `/api/upload-pdf` | Generates cards from PDF | Form data (`file`, `difficulty`, `num_cards`) | `{success, session_id, cards, source_file}` |
+| **POST** | `/api/upload-pdf` | Generates cards from PDF | Form data (`file`, `difficulty`, `num_cards`) | `{success, session_id, cards, source_file, truncated}` |
 | **POST** | `/api/upload-notes` | Generates cards from notes | `{text_content, title}`, plus `difficulty` and `num_cards` query parameters | `{success, session_id, cards}` |
 | **POST** | `/api/check-answer` | Validates a quiz option | `{card_id, selected_answer}` (option letter) | `{correct, correct_answer, explanation}` |
-| **POST** | `/api/bookmark/{card_id}` | Toggles a card's bookmark | URL parameter | `{success, bookmarked, total_bookmarks}` |
-| **POST** | `/api/view/{card_id}` | Logs a card read event | URL parameter | `{success, cards_viewed}` |
+| **POST** | `/api/bookmark/{card_id}` | Toggles a card's bookmark | URL parameter | `{success, bookmarked}` |
+| **POST** | `/api/view/{card_id}` | Logs a card read event | URL parameter | `{success}` |
 | **GET** | `/api/progress` | Retrieves user metrics | None | `{cards_viewed, quizzes_attempted, quizzes_correct, accuracy, bookmarks, study_streak}` |
-| **GET** | `/api/sessions` | Lists created session logs | None | `{sessions: [...]}` |
+| **GET** | `/api/sessions` | Lists past sessions, newest first | None | `{sessions: [...]}` |
 | **GET** | `/api/session/{session_id}` | Retrieves session cards | URL parameter | `{session_id, topic, difficulty, cards, created_at}` |
 
 Topics and titles are limited to 200 characters, notes to 200,000 characters, PDFs to 20 MB and decks to 3-10 cards; `difficulty` is `beginner`, `intermediate` or `advanced`. Failures return an HTTP error with a readable `detail` message, including `502` when the AI request fails. Without a working API key, decks contain placeholder cards and `offline_mode` is `true`.
+
+Decks, bookmarks, quiz results and study days are saved in `backend/study_copilot.db` (ignored by git). Set the `STUDY_COPILOT_DB` environment variable to use another location. The streak counts consecutive days on which you viewed a card or answered a quiz.
 
 The server listens on `127.0.0.1` only and refuses requests from other websites.
 

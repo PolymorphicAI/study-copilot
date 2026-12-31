@@ -108,7 +108,10 @@ The tests need no API key and make no AI calls.
 
 ### 3. PDF Upload fails or crashes
 - Ensure the file you are uploading is a valid, readable PDF. Scan/OCR-less image-only PDFs may not extract text successfully using `pypdf`.
-- Large PDF documents are automatically truncated at 3,000 characters by the backend to avoid exceeding the prompt limits of Gemini's context model.
+- Only the first 200,000 characters of a PDF (roughly 70-100 pages) are used; the app tells you when a document was cut.
 
-### 4. Keyboard controls are not working
+### 4. Starting over
+- Your history is stored in `backend/study_copilot.db`. To erase it, stop the server and delete that file. To back it up, copy it.
+
+### 5. Keyboard controls are not working
 - Click anywhere on the webpage body outside of input textareas or input text forms. Focus needs to be on the document body for keydown event listeners to trigger.

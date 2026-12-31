@@ -143,3 +143,6 @@ dmypy.json
 # OS-specific files
 .DS_Store
 Thumbs.db
+
+# Study Copilot data
+backend/study_copilot.db*

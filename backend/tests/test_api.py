@@ -6,6 +6,8 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,10 +20,13 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 # An empty value stops backend/.env from supplying a real key.
 os.environ["GOOGLE_API_KEY"] = ""
+# Keep the tests away from the real database.
+os.environ["STUDY_COPILOT_DB"] = os.path.join(tempfile.mkdtemp(), "import.db")
 
 import ai  # noqa: E402
 import bootstrap  # noqa: E402
 import main  # noqa: E402
+import storage  # noqa: E402
 import web  # noqa: E402
 
 client = TestClient(main.app, base_url="http://localhost")
@@ -30,11 +35,9 @@ CONCEPT = {"type": "concept", "title": "T", "content": "C"}
 
 
 @pytest.fixture(autouse=True)
-def reset_state():
-    main.study_sessions.clear()
-    main.user_progress.update(
-        cards_viewed=set(), quizzes_correct=0, quizzes_attempted=0, bookmarks=[]
-    )
+def database(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "test.db")
+    storage.init()
 
 
 @pytest.fixture
@@ -106,11 +109,17 @@ def test_answers_are_checked_by_letter_and_counted():
 
 
 def test_bookmark_toggles_and_progress_lists_the_card():
-    card = generate()["cards"][0]
+    deck = generate()
+    card = deck["cards"][0]
     url = f"/api/bookmark/{card['id']}"
     assert client.post(url).json()["bookmarked"] is True
     assert client.get("/api/progress").json()["bookmarks"] == [
-        {"id": card["id"], "title": card["title"], "type": card["type"]}
+        {
+            "id": card["id"],
+            "title": card["title"],
+            "type": card["type"],
+            "session_id": deck["session_id"],
+        }
     ]
     assert client.post(url).json()["bookmarked"] is False
     assert client.get("/api/progress").json()["bookmarks"] == []
@@ -292,6 +301,80 @@ def test_other_requests_are_served_while_cards_generate(fake_ai, monkeypatch):
             return health.status_code, (await deck).status_code
 
     assert asyncio.run(scenario()) == (200, 200)
+
+
+def test_everything_survives_a_restart():
+    code = """
+import json, os, sys
+from fastapi.testclient import TestClient
+import main
+c = TestClient(main.app, base_url="http://localhost")
+if sys.argv[1] == "write":
+    cards = c.post("/api/generate-cards", json={"topic": "Caf\u00e9"}).json()["cards"]
+    quiz = next(x for x in cards if x["type"] == "quiz")
+    c.post(f"/api/view/{quiz['id']}")
+    c.post(f"/api/bookmark/{quiz['id']}")
+    c.post("/api/check-answer", json={"card_id": quiz["id"], "selected_answer": "B"})
+sessions = c.get("/api/sessions").json()["sessions"]
+deck = c.get("/api/session/" + sessions[0]["session_id"]).json()
+print("RESULT" + json.dumps([sessions, deck, c.get("/api/progress").json()]))
+"""
+
+    def run(mode):
+        env = {**os.environ, "STUDY_COPILOT_DB": str(storage.DB_PATH)}
+        out = subprocess.run(
+            [sys.executable, "-c", code, mode], cwd=BACKEND, env=env, capture_output=True, check=True
+        ).stdout.decode()
+        return json.loads(out.split("RESULT")[1])
+
+    before, after = run("write"), run("read")
+    assert after == before
+    sessions, deck, progress = after
+    assert sessions[0]["topic"] == "Caf\u00e9"
+    assert len(deck["cards"]) == 5
+    assert (progress["cards_viewed"], progress["quizzes_correct"], progress["study_streak"]) == (1, 1, 1)
+    assert len(progress["bookmarks"]) == 1
+
+
+def test_sessions_are_listed_newest_first():
+    for topic in ("first", "second", "third"):
+        generate(topic)
+    listed = client.get("/api/sessions").json()["sessions"]
+    assert [s["topic"] for s in listed] == ["third", "second", "first"]
+
+
+def test_streak_counts_consecutive_days(monkeypatch):
+    card_id = generate()["cards"][0]["id"]
+    start = date(2026, 12, 30)
+
+    def on_day(offset, study=True):
+        monkeypatch.setattr(storage, "_today", lambda: start + timedelta(days=offset))
+        if study:
+            client.post(f"/api/view/{card_id}")
+        return client.get("/api/progress").json()["study_streak"]
+
+    assert on_day(0, study=False) == 0
+    assert on_day(0) == 1
+    assert on_day(0) == 1  # studying twice in a day counts once
+    assert on_day(1) == 2
+    assert on_day(2) == 3  # across the new year
+    assert on_day(3, study=False) == 3  # today is not over yet
+    assert on_day(4, study=False) == 0  # a full day was missed
+    assert on_day(4) == 1
+
+
+def test_whole_document_reaches_the_ai(fake_ai, monkeypatch):
+    text = "start " + "x" * 150_000 + " THE-END"
+    client.post("/api/upload-notes", json={"text_content": text, "title": "N"})
+    assert "THE-END" in fake_ai.prompts[-1]
+
+    monkeypatch.setattr(main, "process_pdf_text", lambda content: text)
+    assert post_pdf(b"x").json()["truncated"] is False
+    assert "THE-END" in fake_ai.prompts[-1]
+
+    monkeypatch.setattr(main, "process_pdf_text", lambda content: text + "y" * 100_000)
+    assert post_pdf(b"x").json()["truncated"] is True
+    assert len(fake_ai.prompts[-1]) < main.MAX_SOURCE_CHARS + 5_000
 
 
 def test_missing_key_is_reported_as_offline_mode():
